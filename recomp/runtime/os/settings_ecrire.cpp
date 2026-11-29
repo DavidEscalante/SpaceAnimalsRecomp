@@ -36,6 +36,7 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
         {"resolution", s.resolution ? std::to_string(s.resolution) : "auto"},
         {"aspect_ratio", s.aspect_w <= 0 || s.aspect_h <= 0 ? std::string("auto")
                                                             : std::to_string(s.aspect_w) + ":" + std::to_string(s.aspect_h)},
+        {"cutscene_bars", s.cutscene_bars ? "true" : "false"},
         {"render_scale", std::to_string(s.render_scale)},
         {"dlss", kModesDlss[std::clamp(s.dlss, 0, 5)]},
         {"dlss_model", s.dlss_modele == 2 ? "dlss45" : "dlss4"},

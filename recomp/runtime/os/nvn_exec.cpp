@@ -58,10 +58,10 @@ void log_draw(const GfxState& s, const Op& o, int idx) {
     g_prog.find_key(s.program, &p);
     std::string st;
     for (auto& x : p.stages) st += std::to_string(x.stage) + ":" + x.hash + " ";
-    HLOG("frame", "  #%d %s prim %llu n %llu | prog '%s' %s| rt0 %s (%d targets) | vp %d,%d %dx%d | ds %02x %02x %02x %02x %02x %02x %02x %02x poly %08x",
+    HLOG("frame", "  #%d %s prim %llu n %llu | prog '%s' %s| rt0 %s (%d targets) | vp %d,%d %dx%d | sc %d,%d %dx%d | ds %02x %02x %02x %02x %02x %02x %02x %02x poly %08x",
          idx, opname(o.t), (unsigned long long)o.a[0], (unsigned long long)(o.t == OpType::DrawArrays ? o.a[2] : o.a[2]),
          p.label.c_str(), st.c_str(), texdesc(s.rt[0]).c_str(), s.nrt, s.vp[0], s.vp[1], s.vp[2], s.vp[3],
-         s.ds[0], s.ds[1], s.ds[2], s.ds[3], s.ds[4], s.ds[5], s.ds[6], s.ds[7], s.poly);
+         s.sc[0], s.sc[1], s.sc[2], s.sc[3], s.ds[0], s.ds[1], s.ds[2], s.ds[3], s.ds[4], s.ds[5], s.ds[6], s.ds[7], s.poly);
     for (int stg = 0; stg < 6; stg++) {
         std::string u, t;
         for (int k = 0; k < 32; k++)

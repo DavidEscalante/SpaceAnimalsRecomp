@@ -6397,6 +6397,46 @@ void skip(const char* why, const std::string& label) {
 
 // RECOMP_SKIP=motif1,motif2 (diagnostic) : ignore les dessins et calculs dont l'étiquette du programme
 // contient un des motifs, ou dont un shader a cette empreinte (ex. « volumetric_fog », « 24be96fb87506555 »).
+// Rectangle d'un dessin d'interface (vui.frag / vui_depth_mask, petits dessins) : boîte des sommets lus par ses index
+// (attribut 0 = position dans le canevas de l'interface) et la même passée par la transformation de départ des deux
+// shaders (x·c[8] + c[0], y·c[9] + c[1], banque 3 du shader de sommets). r = {x0, x1, y0, y1} canevas puis clip.
+bool ui_rect(const nvn::GfxState& s, const DrawCall& d, const std::string& label, float* r) {
+    if (d.count == 0 || d.count > 64 || !d.index_addr || s.nattr < 1) return false;
+    if (label.find("vui.frag") == std::string::npos && label.find("vui_depth_mask") == std::string::npos) return false;
+    const uint32_t a = s.attribs[0];
+    const uint32_t st = (a >> 10) & 0x1f, off = a >> 15;
+    if (st >= 32 || !s.vb[st].addr || st >= (uint32_t)s.nstream) return false;
+    const uint32_t stride = s.streams[st][0];
+    const VkFormat f = vertex_format(a & 0x3ff);
+    if (f != VK_FORMAT_R32G32_SFLOAT && f != VK_FORMAT_R32G32B32_SFLOAT && f != VK_FORMAT_R32G32B32A32_SFLOAT) return false;
+    const uint64_t cb = s.ubo[0][0].addr;
+    if (!cb || s.ubo[0][0].size < 40) return false;
+    const float* c = (const float*)cb;
+    const uint32_t isz = d.index_type == 1 ? 2 : d.index_type == 2 ? 4 : 1;
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    for (uint32_t i = 0; i < d.count; i++) {
+        const uint64_t ia = d.index_addr + (uint64_t)(d.first + i) * isz;
+        uint32_t idx = isz == 2 ? *(const uint16_t*)ia : isz == 4 ? *(const uint32_t*)ia : *(const uint8_t*)ia;
+        const int64_t v = (int64_t)idx + d.base_vertex;
+        if (v < 0) return false;
+        const uint64_t va = s.vb[st].addr + (uint64_t)v * stride + off;
+        if (va + 8 > s.vb[st].addr + std::max<uint64_t>(s.vb[st].size, 8)) return false;
+        const float x = *(const float*)va, y = *(const float*)(va + 4);
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+    }
+    r[0] = x0, r[1] = x1, r[2] = y0, r[3] = y1;
+    const float ax = x0 * c[8] + c[0], bx = x1 * c[8] + c[0], ay = y0 * c[9] + c[1], by = y1 * c[9] + c[1];
+    r[4] = std::min(ax, bx), r[5] = std::max(ax, bx), r[6] = std::min(ay, by), r[7] = std::max(ay, by);
+    return true;
+}
+// Bande noire de cinématique (rectangle de ui_rect, coordonnées de découpe) : toute la largeur, de 2,5 à 20 % de la
+// hauteur, collée au bord haut ou bas ou au-delà (bandes qui glissent à l'entrée et à la sortie d'une cinématique).
+// Relevé le 2026-11-29 (RECOMP_UI_PROBE, menus, carte, Meteo) : seules les bandes ont cette forme ; le voile de fondu
+// couvre toute la hauteur et reste dessiné.
+bool bande_cinematique(const float* r) {
+    const float x0 = r[4], x1 = r[5], y0 = r[6], y1 = r[7], h = y1 - y0;
+    return x0 <= -0.995f && x1 >= 0.995f && h >= 0.05f && h <= 0.4f && (y1 >= 0.995f || y0 <= -0.995f);
+}
 bool user_skip(const std::string& label, const ShaderMod* a, const ShaderMod* b = nullptr) {
     static const std::vector<std::string> pats = [] {
         std::vector<std::string> v;
@@ -7852,6 +7892,26 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
         if (user_skip(pp->label, vs, fs)) {
             skip("RECOMP_SKIP", pp->label);
             return;
+        }
+    }
+    // bandes noires des cinématiques coupées (recomp.ini cutscene_bars = false) : voir bande_cinematique
+    if (!settings().cutscene_bars && d.kind == DrawCall::Elements && d.count == 30) {
+        float r[8];
+        if (ui_rect(s, d, pp->label, r) && bande_cinematique(r)) {
+            static bool dit = false;
+            if (!dit) dit = true, HLOG("vk", "cutscene black bars not drawn (cutscene_bars = false)");
+            return;
+        }
+    }
+    if (d.kind == DrawCall::Elements && getenv("RECOMP_UI_PROBE")) {
+        float r[8];
+        if (ui_rect(s, d, pp->label, r)) {
+            static std::set<std::string> vus;
+            char k[160];
+            snprintf(k, sizeof k, "%s|%u|%.0f|%.0f|%.0f|%.0f", pp->label.c_str(), d.count, r[0], r[1], r[2], r[3]);
+            if (vus.size() < 600 && vus.insert(k).second)
+                HLOG("uiprobe", "frame %llu '%s' n %u canvas x %.1f..%.1f y %.1f..%.1f clip x %.3f..%.3f y %.3f..%.3f",
+                     (unsigned long long)g.cur_frame, pp->label.c_str(), d.count, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
         }
     }
     const nvn::ProgramInfo& prog = *pp;
