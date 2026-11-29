@@ -1,0 +1,22 @@
+#!/bin/bash
+# Compilateur C++ du portage Mac (plateforme.zig_cxx) : clang d'Apple, et clang de Homebrew (brew install llvm) pour
+# les rares lots sur lesquels le clang d'Apple 17 plante (2026-11-28 : erreur de segmentation du compilateur sur 2 lots
+# de main sur 847, reproductible, pas un manque de pile). Même SDK et mêmes en-têtes C++ (libc++ d'Apple) pour les deux :
+# les objets se lient ensemble.
+APPLE=/usr/bin/clang++
+journal="$(mktemp -t recomp_cxx)"
+"$APPLE" "$@" 2>"$journal"
+r=$?
+if [ $r -ne 0 ] && grep -q -E "frontend command failed due to signal|Segmentation fault|Bus error" "$journal"; then
+    for llvm in "${HOMEBREW_PREFIX:-/usr/local}/opt/llvm/bin/clang++" /usr/local/opt/llvm/bin/clang++ /opt/homebrew/opt/llvm/bin/clang++; do
+        if [ -x "$llvm" ]; then
+            sdk="$(xcrun --show-sdk-path)"
+            echo "recomp cxx: Apple clang crashed, retrying with $llvm" >&2
+            rm -f "$journal"
+            exec "$llvm" -isysroot "$sdk" -nostdinc++ -isystem "$sdk/usr/include/c++/v1" "$@"
+        fi
+    done
+fi
+cat "$journal" >&2
+rm -f "$journal"
+exit $r

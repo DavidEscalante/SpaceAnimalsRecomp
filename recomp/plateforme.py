@@ -44,8 +44,9 @@ def zig_cxx():
     choix = os.environ.get("RECOMP_CXX")
     if choix:
         return choix
-    if MAC:   # clang d'Apple (outils en ligne de commande de Xcode : xcode-select --install)
-        return "/usr/bin/clang++"
+    if MAC:   # clang d'Apple (xcode-select --install), avec repli sur le clang de Homebrew s'il plante (launcher/mac/cxx)
+        enveloppe = os.path.join(ICI, "launcher", "mac", "cxx")
+        return enveloppe if os.access(enveloppe, os.X_OK) else "/usr/bin/clang++"
     zig = outil("zig", "zig")
     if not zig:
         import shutil
