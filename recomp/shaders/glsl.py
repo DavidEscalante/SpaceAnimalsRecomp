@@ -34,6 +34,15 @@ OMBRES_A_PART = sys.platform == "darwin"
 # taille du pool de textures du jeu (8 448 descripteurs) : MoltenVK parcourt chaque case des tableaux d'un shader à
 # chaque passe de rendu, c'était l'essentiel du temps d'une image (2026-11-28).
 TEX_ID_MAX = 8447 if sys.platform == "darwin" else 16383
+# macOS avec une carte AMD : le compilateur Metal d'AMD (libAMDIL902, getPtrRsrcId) plante sur tout accès mémoire par
+# une adresse faite d'un entier 64 bits (buffer_reference, adresses de tampons Vulkan) : les 9 calculs à mémoire
+# globale (dont la lumière du brouillard volumétrique) ne se compilaient pas, et sans brouillard Meteo sortait blanc
+# (2026-11-29). Sur Mac, la mémoire globale passe par un tableau de tampons de stockage, une case par fenêtre importée
+# de la table GTAB (jeu GLOB_JEU, liaison GLOB_FENETRES, rempli par vk_render.cpp), et le tampon de retour par la liaison
+# GLOB_RETOUR : une « adresse » devient (fenêtre + 1) << 32 | déplacement. Windows et Linux : inchangé.
+GLOB_TAMPONS = sys.platform == "darwin"
+GLOB_RETOUR, GLOB_FENETRES, GLOB_NFEN = 32, 33, 79
+GLOB_JEU = 3   # jeu à part : dans le jeu 0, ces liaisons font échouer les autres calculs (erreur interne du compilateur AMD)
 STAGE_SET = {"vert": 0, "frag": 1, "geom": 0, "tesc": 0, "tese": 0, "comp": 0}
 TEX_SET = 2
 
@@ -1151,6 +1160,10 @@ class Emitter:
     # tampon) et taille ; hors des pools, lecture 0 et écriture ignorée (jamais de faute GPU).
     GTAB_WORD = 0x600 // 4
 
+    def gw(self, d):
+        """Mot de la mémoire globale à l'« adresse » d (voir gxln) : lvalue GLSL."""
+        return f"GWV({d})" if GLOB_TAMPONS else f"GW({d}).v"
+
     def gaddr(self, i):
         ra, off = i.srcs[0], i.srcs[1].v
         if off >= 1 << 31:
@@ -1194,7 +1207,7 @@ class Emitter:
                 # (Contribution d'Elenedeath, PR n° 40, comme gxln, cibles_brx et boucles_structurees.)
                 # L'adresse est ramenée à un multiple de 4, comme gld() le fait mot par mot : la référence de tampon
                 # GW est alignée sur 4, une adresse impaire y serait lue hors de ce que GLSL définit.
-                vite = [self.setr(self.rn(i.dst, k), f"GW(gd + {4 * k}ul).v") for k in range(cnt)]
+                vite = [self.setr(self.rn(i.dst, k), self.gw(f"gd + {4 * k}ul")) for k in range(cnt)]
                 zero = [self.setr(self.rn(i.dst, k), "0u") for k in range(cnt)]
                 return (f"{{ uint64_t gd = gxln(({a}) & ~3ul, {4 * cnt}ul); if (gd != 0ul) {{ {' '.join(vite)} }} "
                         f"else {{ {' '.join(zero)} }} }}")
@@ -1202,7 +1215,7 @@ class Emitter:
             if t <= 3:
                 return f"gst{8 if t <= 1 else 16}({a}, {self.u(data)});"
             cnt = {4: 1, 5: 2, 6: 4, 7: 4}[t]
-            vite = [f"GW(gd + {4 * k}ul).v = {self.u(self.rn(data, k))};" for k in range(cnt)]
+            vite = [f"{self.gw(f'gd + {4 * k}ul')} = {self.u(self.rn(data, k))};" for k in range(cnt)]
             return f"{{ uint64_t gd = gxln(({a}) & ~3ul, {4 * cnt}ul); if (gd != 0ul) {{ {' '.join(vite)} }} }}"
         # ATOMG / RED : 32 bits (types 0 non signé, 1 signé), addition flottante (type 3)
         self.uses.add("gatomic")
@@ -1232,26 +1245,45 @@ class Emitter:
         cb = f"cb{self.sidx}_0.d"
         coh = "coherent " if ("gatomic" in self.uses or "membar" in self.uses) else ""
         g = self.GTAB_WORD
-        L = [f"layout(buffer_reference, std430, buffer_reference_align = 4) {coh}buffer GW {{ uint v; }};",
-             f"layout(buffer_reference, std430, buffer_reference_align = 4) {coh}buffer GI {{ int v; }};",
+        if GLOB_TAMPONS:
+            # « coherent » devient « coherent device » en MSL 3.2, sur lequel le compilateur Metal d'AMD plante (erreur
+            # interne) ; « volatile » (lectures jamais gardées en cache) le remplace
+            coh = "volatile " if coh else ""
+            L = [f"layout(set = {GLOB_JEU}, binding = {GLOB_FENETRES}, std430) {coh}buffer GWIN {{ uint v[]; }} gwin[{GLOB_NFEN}];",
+                 "#define GWV(d) gwin[nonuniformEXT(uint((d) >> 32u) - 1u)].v[uint(d) >> 2u]",
+                 f"layout(set = {GLOB_JEU}, binding = {GLOB_RETOUR}, std430) buffer GFBB {{ uint n; uint pad; uvec2 a[255]; }} gfb;"]
+        else:
+            L = [f"layout(buffer_reference, std430, buffer_reference_align = 4) {coh}buffer GW {{ uint v; }};",
+                 f"layout(buffer_reference, std430, buffer_reference_align = 4) {coh}buffer GI {{ int v; }};"]
+        L += [
              # Dernière fenêtre trouvée gardée en registres (base invitée, taille, adresse Vulkan ; taille 0 : aucune) :
              # les accès d'un shader visent presque tous le même pool, et un accès qui y retombe ne relit plus la
              # table dans le tampon uniforme. Avant, chaque accès relisait au moins une entrée (6 mots) : le shader de
              # la lumière du brouillard (dcf771efb55667e4, ~220 accès dans ses boucles) en faisait 6 lectures de table
              # par mot utile.
-             "uint64_t gxl_b = 0ul, gxl_s = 0ul, gxl_d = 0ul;",
+             "uint64_t gxl_b = 0ul, gxl_s = 0ul, gxl_d = 0ul;"]
              # Adresse absente de la table : notée dans le tampon de retour du runtime (son adresse GPU est dans la table,
              # mots g + 2 et g + 3 ; 0 : pas de tampon), qui importera sa fenêtre pour les calculs suivants
              # (vk_render.cpp, glob_retour). Depuis la 1.0.3, la mémoire du jeu n'est plus importée en entier.
-             "layout(buffer_reference, std430, buffer_reference_align = 8) buffer GFB { uint n; uint pad; uint64_t a[255]; };",
-             "void gxl_miss(uint64_t a) {",
-             f"  uint64_t f = packUint2x32(uvec2({cb}[{g + 2}u], {cb}[{g + 3}u]));",
-             "  if (f == 0ul || a < 0x10000ul) return;",
-             "  GFB fb = GFB(f);",
-             "  if (fb.n >= 255u) return;",
-             "  uint i = atomicAdd(fb.n, 1u);",
-             "  if (i < 255u) fb.a[i] = a;",
-             "}",
+        if GLOB_TAMPONS:
+            L += ["void gxl_miss(uint64_t a) {",
+                  f"  if (({cb}[{g + 2}u] | {cb}[{g + 3}u]) == 0u || a < 0x10000ul) return;",
+                  "  if (gfb.n >= 255u) return;",
+                  "  uint i = atomicAdd(gfb.n, 1u);",
+                  "  if (i < 255u) gfb.a[i] = unpackUint2x32(a);",
+                  "}"]
+        else:
+            L += ["layout(buffer_reference, std430, buffer_reference_align = 8) buffer GFB { uint n; uint pad; uint64_t a[255]; };",
+                  "void gxl_miss(uint64_t a) {",
+                  f"  uint64_t f = packUint2x32(uvec2({cb}[{g + 2}u], {cb}[{g + 3}u]));",
+                  "  if (f == 0ul || a < 0x10000ul) return;",
+                  "  GFB fb = GFB(f);",
+                  "  if (fb.n >= 255u) return;",
+                  "  uint i = atomicAdd(fb.n, 1u);",
+                  "  if (i < 255u) fb.a[i] = a;",
+                  "}"]
+        fen = "packUint2x32(uvec2(0u, k + 1u))" if GLOB_TAMPONS else f"packUint2x32(uvec2({cb}[b + 2u], {cb}[b + 3u]))"
+        L += [
              "uint64_t gxln(uint64_t a, uint64_t n) {",   # adresse Vulkan de [a, a + n), ou 0
              "  uint64_t o = a - gxl_b;",
              "  if (o < gxl_s && gxl_s - o >= n) return gxl_d + o;",
@@ -1262,7 +1294,7 @@ class Emitter:
              f"    uint64_t sz = packUint2x32(uvec2({cb}[b + 4u], {cb}[b + 5u]));",
              "    uint64_t p = a - base;",
              "    if (p < sz && sz - p >= n) {",
-             f"      gxl_b = base; gxl_s = sz; gxl_d = packUint2x32(uvec2({cb}[b + 2u], {cb}[b + 3u]));",
+             f"      gxl_b = base; gxl_s = sz; gxl_d = {fen};",
              "      return gxl_d + p;",
              "    }",
              "  }",
@@ -1285,15 +1317,23 @@ class Emitter:
                              ("gor", "atomicOr(GW(d).v, v)"), ("gxor", "atomicXor(GW(d).v, v)"),
                              ("gexch", "atomicExchange(GW(d).v, v)"), ("gmins", "uint(atomicMin(GI(d).v, int(v)))"),
                              ("gmaxs", "uint(atomicMax(GI(d).v, int(v)))")):
+                if GLOB_TAMPONS and fn in ("gmins", "gmaxs"):
+                    continue   # tableau de mots non signés : voir les boucles de comparaison-échange plus bas
                 L.append(f"uint {fn}(uint64_t a, uint v) {{ uint64_t d = gxl(a & ~3ul); return d != 0ul ? {body} : 0u; }}")
             L.append("uint gcas(uint64_t a, uint c, uint v) { uint64_t d = gxl(a & ~3ul);"
                      " return d != 0ul ? atomicCompSwap(GW(d).v, c, v) : 0u; }")
             # INC / DEC (sémantique CUDA) et addition flottante : boucles de comparaison-échange
-            for fn, new in (("ginc", "o >= v ? 0u : o + 1u"), ("gdec", "(o == 0u || o > v) ? v : o - 1u"),
-                            ("gaddf", "floatBitsToUint(uintBitsToFloat(o) + uintBitsToFloat(v))")):
+            boucles = [("ginc", "o >= v ? 0u : o + 1u"), ("gdec", "(o == 0u || o > v) ? v : o - 1u"),
+                       ("gaddf", "floatBitsToUint(uintBitsToFloat(o) + uintBitsToFloat(v))")]
+            if GLOB_TAMPONS:
+                boucles += [("gmins", "uint(min(int(o), int(v)))"), ("gmaxs", "uint(max(int(o), int(v)))")]
+            for fn, new in boucles:
                 L.append(f"uint {fn}(uint64_t a, uint v) {{ uint64_t d = gxl(a & ~3ul); if (d == 0ul) return 0u;"
                          f" uint o = GW(d).v; for (uint n = 0u; n < 1024u; n++) {{ uint e = o;"
                          f" o = atomicCompSwap(GW(d).v, e, {new}); if (o == e) break; }} return o; }}")
+        if GLOB_TAMPONS:
+            L = [x.replace("GW(d).v", "GWV(d)") for x in L]
+            assert not any("GW(" in x or "GI(" in x for x in L)
         return L
 
     def saddr(self, i):
@@ -1540,7 +1580,7 @@ class Emitter:
             L.append("#extension GL_EXT_shader_image_load_formatted : require")
         if "int64" in self.uses:
             L.append("#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require")
-        if "global" in self.uses:
+        if "global" in self.uses and not GLOB_TAMPONS:
             L.append("#extension GL_EXT_buffer_reference : require")
         if self.uses & {"subgroup", "quad"}:
             L += ["#extension GL_KHR_shader_subgroup_basic : require",

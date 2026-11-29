@@ -151,11 +151,29 @@ def marquer(donnees):
     return struct.pack(f"<{len(plat)}I", *plat), len(ajouts)
 
 
+OP_DECORATE, OP_MEMBER_DECORATE, DECORATION_COHERENT = 71, 72, 23
+
+
+def sans_coherent(donnees):
+    """macOS : retire les décorations Coherent (gardant Volatile). En MSL 3.2, SPIRV-Cross en fait « coherent device »,
+    sur lequel le compilateur Metal d'AMD plante (« Compiler encountered an internal error ») ; « volatile device »
+    seul passe. Rend (octets, nombre retiré)."""
+    mots = list(struct.unpack(f"<{len(donnees) // 4}I", donnees))
+    sortie, n = mots[:5], 0
+    for x in lire(mots):
+        if (op(x) == OP_DECORATE and x[2] == DECORATION_COHERENT) or (op(x) == OP_MEMBER_DECORATE and x[3] == DECORATION_COHERENT):
+            n += 1
+        else:
+            sortie += x
+    return (struct.pack(f"<{len(sortie)}I", *sortie), n) if n else (donnees, 0)
+
+
 def marquer_fichier(chemin):
     with open(chemin, "rb") as f:
         d = f.read()
     d2, n = marquer(d)
-    if n:
+    d2, nc = sans_coherent(d2)
+    if n or nc:
         with open(chemin, "wb") as f:
             f.write(d2)
     return n

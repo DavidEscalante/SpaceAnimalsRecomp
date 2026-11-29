@@ -249,7 +249,7 @@ struct ShaderMod {
     // macOS : shader de sommets gardé en SPIR-V, et ses variantes aux entrées entières (voir spirv_entrees_entieres),
     // par masque des emplacements concernés
     std::vector<char> spv;
-    std::map<uint32_t, VkShaderModule> variantes;
+    std::map<uint64_t, VkShaderModule> variantes;   // masque non signés | signés << 32
 };
 
 struct Vk {
@@ -357,6 +357,9 @@ struct Vk {
     } dyn;
     VkDescriptorSetLayout dsl_banks = VK_NULL_HANDLE, dsl_tex = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
+    // macOS : jeu 3 des calculs à mémoire globale (create_layouts) et leur disposition (jeux 0..2 identiques à layout)
+    VkDescriptorSetLayout dsl_glob = VK_NULL_HANDLE;
+    VkPipelineLayout layout_glob = VK_NULL_HANDLE;
     VkDescriptorPool dpool = VK_NULL_HANDLE, tpool = VK_NULL_HANDLE;
     VkDescriptorSet texset = VK_NULL_HANDLE;
     // tampon hôte pour les constantes générées (banques pilote et poignées) : anneau de l'emplacement en cours
@@ -780,6 +783,13 @@ bool create_swapchain(HWND hwnd, VkSwapchainKHR old = VK_NULL_HANDLE) {
     return true;
 }
 
+#ifdef __APPLE__
+// macOS : mémoire globale des calculs par un tableau de tampons de stockage (glsl.py, GLOB_TAMPONS : le compilateur
+// Metal d'AMD plante sur les accès par adresse 64 bits) ; jeu 3, à part : ajoutées au jeu 0 des banques, ces liaisons
+// faisaient échouer la compilation de tous les autres calculs (« Compiler encountered an internal error », ~1 h au
+// démarrage). Mêmes valeurs que glsl.py
+constexpr uint32_t GLOB_JEU = 3, GLOB_RETOUR = 32, GLOB_FENETRES = 33, GLOB_NFEN = 79;
+#endif
 bool create_layouts() {
     // jeux 0 / 1 : banques de constantes 0..30 (sommets / fragments) en tampons uniformes, lus par le cache
     // de constantes (glsl.py) ; liaison 31 : tampon de stockage de débogage (RECOMP_DBG_SSBO)
@@ -787,13 +797,13 @@ bool create_layouts() {
     for (uint32_t i = 0; i < 32; i++)
         b[i] = {i, i == 31 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
                 VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    std::vector<VkDescriptorBindingFlags> bf(32, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT);
+    std::vector<VkDescriptorBindingFlags> bf(b.size(), VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT);
     VkDescriptorSetLayoutBindingFlagsCreateInfo bfi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
-    bfi.bindingCount = 32;
+    bfi.bindingCount = (uint32_t)bf.size();
     bfi.pBindingFlags = bf.data();
     VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     li.pNext = &bfi;
-    li.bindingCount = 32;
+    li.bindingCount = (uint32_t)b.size();
     li.pBindings = b.data();
     VKCHK(vkCreateDescriptorSetLayout(g.dev, &li, nullptr, &g.dsl_banks));
     // jeu 2 : tableaux de textures (0..6 : 1D, 2D, 3D, Cube, 1DArray, 2DArray, CubeArray) et
@@ -831,6 +841,27 @@ bool create_layouts() {
     pi.setLayoutCount = 3;
     pi.pSetLayouts = sets;
     VKCHK(vkCreatePipelineLayout(g.dev, &pi, nullptr, &g.layout));
+#ifdef __APPLE__
+    {   // calculs à mémoire globale (glsl.py, GLOB_TAMPONS) : jeu 3 = tampon de retour, puis une case par fenêtre de la table
+        VkDescriptorSetLayoutBinding gb[2] = {
+            {GLOB_RETOUR, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+            {GLOB_FENETRES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GLOB_NFEN, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+        VkDescriptorBindingFlags gf[2] = {VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT};
+        VkDescriptorSetLayoutBindingFlagsCreateInfo gfi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+        gfi.bindingCount = 2;
+        gfi.pBindingFlags = gf;
+        VkDescriptorSetLayoutCreateInfo gi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        gi.pNext = &gfi;
+        gi.bindingCount = 2;
+        gi.pBindings = gb;
+        VKCHK(vkCreateDescriptorSetLayout(g.dev, &gi, nullptr, &g.dsl_glob));
+        VkDescriptorSetLayout gsets[4] = {g.dsl_banks, g.dsl_banks, g.dsl_tex, g.dsl_glob};
+        static_assert(GLOB_JEU == 3, "gsets");
+        pi.setLayoutCount = 4;
+        pi.pSetLayouts = gsets;
+        VKCHK(vkCreatePipelineLayout(g.dev, &pi, nullptr, &g.layout_glob));
+    }
+#endif
     // pools de descripteurs des banques : par emplacement de soumission (new_bank_pool), jeu de textures : unique
     VkDescriptorPoolSize tps[3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, (OMBRES_A_PART ? 14 : 7) * TEX_MAX}, {VK_DESCRIPTOR_TYPE_SAMPLER, SAMP_MAX},
                                    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5 * TEX_MAX}};
@@ -2822,7 +2853,13 @@ void begin_frame() {
 // Pools de descripteurs des banques (jeux 0 / 1) : chaîne par emplacement, allongée à l'épuisement.
 VkDescriptorPool new_bank_pool() {
     constexpr uint32_t SETS = 4096;
+#ifdef __APPLE__
+    constexpr uint32_t GSETS = 256;   // jeux GLOB_JEU (alloc_glob_set), peu nombreux
+    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 31 * SETS},
+                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SETS + (1 + GLOB_NFEN) * GSETS}};
+#else
     VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 31 * SETS}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SETS}};
+#endif
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = SETS;
     pci.poolSizeCount = 2;
@@ -2831,9 +2868,8 @@ VkDescriptorPool new_bank_pool() {
     if (vkCreateDescriptorPool(g.dev, &pci, nullptr, &p) != VK_SUCCESS) return VK_NULL_HANDLE;
     return p;
 }
-bool alloc_bank_sets(uint32_t n, VkDescriptorSet* out) {   // n ≤ 2
+bool alloc_sets(uint32_t n, const VkDescriptorSetLayout* lays, VkDescriptorSet* out) {
     Vk::Slot& s = g.slots[g.slot];
-    VkDescriptorSetLayout lays[2] = {g.dsl_banks, g.dsl_banks};
     for (;;) {
         if (s.dcur >= s.dpools.size()) {
             VkDescriptorPool p = new_bank_pool();
@@ -2852,6 +2888,10 @@ bool alloc_bank_sets(uint32_t n, VkDescriptorSet* out) {   // n ≤ 2
         if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) return false;
         s.dcur++;
     }
+}
+bool alloc_bank_sets(uint32_t n, VkDescriptorSet* out) {   // n ≤ 2
+    const VkDescriptorSetLayout lays[2] = {g.dsl_banks, g.dsl_banks};
+    return alloc_sets(n, lays, out);
 }
 
 void barrier_all() {
@@ -4736,7 +4776,22 @@ bool format_entier(VkFormat f) {
         return false;
     }
 }
-bool spirv_entrees_entieres(std::vector<char>& code, uint32_t masque) {
+// Entiers non signés : uvec4 ; signés : ivec4 (Metal étend le signe comme le registre de la console ; en uvec4 les
+// valeurs négatives des formats SINT 8/16 bits arrivaient fausses : décalages des particules de Meteo démesurés, écran
+// blanc, 2026-11-28).
+bool format_signe(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8B8_SINT: case VK_FORMAT_B8G8R8_SINT:
+    case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_B8G8R8A8_SINT: case VK_FORMAT_A8B8G8R8_SINT_PACK32:
+    case VK_FORMAT_A2R10G10B10_SINT_PACK32: case VK_FORMAT_A2B10G10R10_SINT_PACK32: case VK_FORMAT_R16_SINT:
+    case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16B16_SINT: case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R32_SINT:
+    case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R32G32B32_SINT: case VK_FORMAT_R32G32B32A32_SINT:
+        return true;
+    default:
+        return false;
+    }
+}
+bool spirv_entrees_entieres(std::vector<char>& code, uint32_t masque_u, uint32_t masque_s) {
     if (code.size() < 20 || code.size() % 4) return false;
     std::vector<std::vector<uint32_t>> ins;
     const uint32_t* w = (const uint32_t*)code.data();
@@ -4760,63 +4815,75 @@ bool spirv_entrees_entieres(std::vector<char>& code, uint32_t masque) {
     std::map<uint32_t, uint32_t> emplacement;   // variable → Location
     for (auto& x : ins)
         if (op(x) == OpDecorate && x.size() >= 4 && x[2] == Location) emplacement[x[1]] = x[3];
-    // types existants : uint, uvec4, pointeurs d'entrée sur uint et uvec4 ; float et vec4 pour reconnaître les anciens
-    uint32_t t_uint = 0, t_uvec4 = 0, p_uint = 0, p_uvec4 = 0, t_float = 0, t_vec4 = 0, p_float = 0, p_vec4 = 0;
+    // types : [0] non signé, [1] signé ; scalaire, vec4, pointeurs d'entrée
+    uint32_t t_s[2] = {0, 0}, t_v[2] = {0, 0}, p_s[2] = {0, 0}, p_v[2] = {0, 0};
+    uint32_t t_float = 0, t_vec4 = 0, p_float = 0, p_vec4 = 0;
     for (auto& x : ins) {
-        if (op(x) == OpTypeInt && x.size() == 4 && x[2] == 32 && x[3] == 0) t_uint = x[1];
+        if (op(x) == OpTypeInt && x.size() == 4 && x[2] == 32 && x[3] <= 1) t_s[x[3]] = x[1];
         if (op(x) == OpTypeFloat && x.size() >= 3 && x[2] == 32) t_float = x[1];
     }
     for (auto& x : ins)
         if (op(x) == OpTypeVector && x.size() == 4 && x[3] == 4) {
-            if (x[2] == t_uint) t_uvec4 = x[1];
+            for (int k = 0; k < 2; k++)
+                if (t_s[k] && x[2] == t_s[k]) t_v[k] = x[1];
             if (x[2] == t_float) t_vec4 = x[1];
         }
     for (auto& x : ins)
         if (op(x) == OpTypePointer && x.size() == 4 && x[2] == Input) {
-            if (t_uint && x[3] == t_uint) p_uint = x[1];
-            if (t_uvec4 && x[3] == t_uvec4) p_uvec4 = x[1];
+            for (int k = 0; k < 2; k++) {
+                if (t_s[k] && x[3] == t_s[k]) p_s[k] = x[1];
+                if (t_v[k] && x[3] == t_v[k]) p_v[k] = x[1];
+            }
             if (x[3] == t_float) p_float = x[1];
             if (x[3] == t_vec4) p_vec4 = x[1];
         }
     if (!t_float || !t_vec4) return false;
     std::vector<std::vector<uint32_t>> nouveaux;
-    if (!t_uint) t_uint = borne++, nouveaux.push_back(faire(OpTypeInt, {t_uint, 32, 0}));
-    if (!t_uvec4) t_uvec4 = borne++, nouveaux.push_back(faire(OpTypeVector, {t_uvec4, t_uint, 4}));
-    if (!p_uint) p_uint = borne++, nouveaux.push_back(faire(OpTypePointer, {p_uint, Input, t_uint}));
-    if (!p_uvec4) p_uvec4 = borne++, nouveaux.push_back(faire(OpTypePointer, {p_uvec4, Input, t_uvec4}));
-    std::set<uint32_t> vars, pointeurs, valeurs;   // variables retypées, accès dans ces variables, valeurs chargées
+    for (int k = 0; k < 2; k++) {
+        if (!(k ? masque_s : masque_u)) continue;
+        if (!t_s[k]) t_s[k] = borne++, nouveaux.push_back(faire(OpTypeInt, {t_s[k], 32, (uint32_t)k}));
+        if (!t_v[k]) t_v[k] = borne++, nouveaux.push_back(faire(OpTypeVector, {t_v[k], t_s[k], 4}));
+        if (!p_s[k]) p_s[k] = borne++, nouveaux.push_back(faire(OpTypePointer, {p_s[k], Input, t_s[k]}));
+        if (!p_v[k]) p_v[k] = borne++, nouveaux.push_back(faire(OpTypePointer, {p_v[k], Input, t_v[k]}));
+    }
+    std::map<uint32_t, int> vars, pointeurs, valeurs;   // id → 0 non signé, 1 signé
     std::vector<std::vector<uint32_t>> deplaces;
     for (auto& x : ins)
         if (op(x) == OpVariable && x.size() >= 4 && x[3] == Input && x[1] == p_vec4) {
             auto it = emplacement.find(x[2]);
-            if (it != emplacement.end() && it->second < 32 && (masque >> it->second & 1)) {
-                x[1] = p_uvec4;
-                vars.insert(x[2]);
-            }
+            if (it == emplacement.end() || it->second >= 32) continue;
+            const int k = (masque_s >> it->second & 1) ? 1 : (masque_u >> it->second & 1) ? 0 : -1;
+            if (k < 0) continue;
+            x[1] = p_v[k];
+            vars[x[2]] = k;
         }
     if (vars.empty()) return false;
     for (auto& x : ins) {
         const uint32_t o = op(x);
         if ((o == OpAccessChain || o == OpInBoundsAccessChain) && x.size() >= 4 && vars.count(x[3])) {
+            const int k = vars[x[3]];
             if (x[1] != p_float) return false;
-            x[1] = p_uint;
-            pointeurs.insert(x[2]);
+            x[1] = p_s[k];
+            pointeurs[x[2]] = k;
         } else if (o == OpLoad && x.size() >= 4 && (pointeurs.count(x[3]) || vars.count(x[3]))) {
-            if (x[1] == t_float) x[1] = t_uint;
-            else if (x[1] == t_vec4) x[1] = t_uvec4;
+            const int k = pointeurs.count(x[3]) ? pointeurs[x[3]] : vars[x[3]];
+            if (x[1] == t_float) x[1] = t_s[k];
+            else if (x[1] == t_vec4) x[1] = t_v[k];
             else return false;
-            valeurs.insert(x[2]);
+            valeurs[x[2]] = k;
         } else if (o == OpCompositeExtract && x.size() >= 4 && valeurs.count(x[3])) {
+            const int k = valeurs[x[3]];
             if (x[1] != t_float) return false;
-            x[1] = t_uint;
-            valeurs.insert(x[2]);
+            x[1] = t_s[k];
+            valeurs[x[2]] = k;
         } else if (o == OpBitcast && x.size() == 4 && valeurs.count(x[3])) {
-            if (x[1] == t_uint) x[0] = (4u << 16) | OpCopyObject;   // uint → uint : simple copie
-            // (int : le bitcast uint → int reste valable)
+            const int k = valeurs[x[3]];
+            if (x[1] == t_s[k]) x[0] = (4u << 16) | OpCopyObject;   // même type : simple copie
+            // (autre signe : le bitcast entre entiers reste valable ; vers un flottant aussi)
         } else {
             // toute autre utilisation d'une valeur retypée : forme non prévue, variante abandonnée
             for (size_t k = 1; k < x.size(); k++)
-                if (valeurs.count(x[k]) && o != OpBitcast) return false;
+                if (valeurs.count(x[k])) return false;
         }
     }
     // nouveaux types et variables retypées avant la première fonction (les types existants peuvent suivre la variable)
@@ -5435,10 +5502,11 @@ bool sans_memoire_globale() {
     static const bool r = [] {
         if (getenv("RECOMP_NO_GLOBAL_MEM")) return true;
 #ifdef __APPLE__
+        // 2026-11-29 : plus de mise à l'écart, ces calculs passent par un tableau de tampons (glsl.py, GLOB_TAMPONS) ;
+        // RECOMP_GLOBAL_MEM=0 : les écarter quand même (comme avant, si un nouveau shader plantait le compilateur)
         const char* e = getenv("RECOMP_GLOBAL_MEM");
-        if (g.props.vendorID == 0x1002 && !(e && *e == '1')) {
-            HLOG("vk", "compute shaders with global memory left off (the AMD Metal compiler crashes on them); "
-                       "RECOMP_GLOBAL_MEM=1 to try them");
+        if (g.props.vendorID == 0x1002 && e && *e == '0') {
+            HLOG("vk", "compute shaders with global memory left off (RECOMP_GLOBAL_MEM=0)");
             return true;
         }
 #endif
@@ -5446,7 +5514,7 @@ bool sans_memoire_globale() {
     }();
     return r;
 }
-VkPipeline create_compute_pipeline(VkShaderModule m) {
+VkPipeline create_compute_pipeline(VkShaderModule m, bool glob) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -5456,6 +5524,11 @@ VkPipeline create_compute_pipeline(VkShaderModule m) {
     rs.requiredSubgroupSize = 32;
     if (g.sg32) ci.stage.pNext = &rs;   // warps de 32 voies, comme sur la console (voir Vk::sg32)
     ci.layout = g.layout;
+#ifdef __APPLE__
+    if (glob) ci.layout = g.layout_glob;   // (jeu GLOB_JEU)
+#else
+    (void)glob;
+#endif
     VkPipeline p = VK_NULL_HANDLE;
     Blocage bl;
     if (vkCreateComputePipelines(g.dev, g.pcache, 1, &ci, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
@@ -5686,7 +5759,7 @@ size_t warm_up(const std::function<void(size_t, size_t)>& avance) {
 #endif
             if (j.sm->model == 0) j.out = create_vs_library(j.sm->mod, VK_POLYGON_MODE_FILL, neg_one);
             else if (j.sm->model == 4) j.out = create_fs_library(j.sm->mod);
-            else j.out = create_compute_pipeline(j.sm->mod);
+            else j.out = create_compute_pipeline(j.sm->mod, j.sm->glob);
             suivre('-', j.sm->hash);
             const size_t d = ++done;
             if (rapporte) avance(d, jobs.size());
@@ -7418,11 +7491,13 @@ VkPipeline creer_pipeline_graphique(const PipeKey& key, ShaderMod* vs, ShaderMod
         stg[0].pName = "main";
 #ifdef __APPLE__
         {   // entrées de formats entiers : variante du shader de sommets (voir spirv_entrees_entieres)
-            uint32_t masque = 0;
+            uint32_t masque_u = 0, masque_s = 0;
             for (int loc : vs->vin) {
                 uint32_t a = loc < 16 ? key.attribs[loc] : 0;
-                if (loc < 32 && format_entier(vertex_format(a & 0x3ff))) masque |= 1u << loc;
+                const VkFormat vf = vertex_format(a & 0x3ff);
+                if (loc < 32 && format_entier(vf)) (format_signe(vf) ? masque_s : masque_u) |= 1u << loc;
             }
+            const uint64_t masque = masque_u | (uint64_t)masque_s << 32;
             if (masque && !vs->spv.empty()) {
                 static std::mutex variantes_mx;   // (fil du rendu et fils de préparation, pipelines_prechauffer)
                 std::lock_guard<std::mutex> lk_var(variantes_mx);
@@ -7431,13 +7506,13 @@ VkPipeline creer_pipeline_graphique(const PipeKey& key, ShaderMod* vs, ShaderMod
                 if (it == v->variantes.end()) {
                     VkShaderModule m = VK_NULL_HANDLE;
                     std::vector<char> code = v->spv;
-                    if (spirv_entrees_entieres(code, masque)) {
+                    if (spirv_entrees_entieres(code, masque_u, masque_s)) {
                         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
                         ci.codeSize = code.size();
                         ci.pCode = (const uint32_t*)code.data();
                         if (vkCreateShaderModule(g.dev, &ci, nullptr, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
                     } else {
-                        HLOG("vk", "vertex shader %s: integer inputs (mask 0x%x) left as float", v->hash.c_str(), masque);
+                        HLOG("vk", "vertex shader %s: integer inputs (mask 0x%llx) left as float", v->hash.c_str(), (unsigned long long)masque);
                     }
                     it = v->variantes.emplace(masque, m).first;
                 }
@@ -8558,7 +8633,7 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
         pipe = pit->second;
     } else {   // précompilé d'habitude (warm_up) : shader absent du cache au démarrage
         const auto t_creation = std::chrono::steady_clock::now();
-        pipe = create_compute_pipeline(cs->mod);
+        pipe = create_compute_pipeline(cs->mod, cs->glob);
         lent_au_premier_usage("compute", cs->hash, t_creation);
         if (!pipe) HLOG("vk", "compute pipeline creation failed ('%s')", prog.label.c_str());
         g.cpipelines[(uint64_t)cs->mod] = pipe;
@@ -8576,6 +8651,10 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
     }
     std::vector<VkDescriptorBufferInfo> infos(cs->banks.size());
     std::vector<VkWriteDescriptorSet> writes;
+#ifdef __APPLE__
+    VkDescriptorBufferInfo glob_tampons[GLOB_NFEN], glob_fb{g.fb_buf, 0, VK_WHOLE_SIZE};
+    uint32_t glob_n = 0;
+#endif
     for (size_t k = 0; k < cs->banks.size(); k++) {
         int bank = cs->banks[k];
         VkDescriptorBufferInfo bi{g.ring, 0, 256};
@@ -8629,10 +8708,17 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
                 uint32_t n = 0;
                 for (const PoolBuf* pl : ordre) {
                     if (0x610 + 32 * n + 32 > B0) break;
+#ifdef __APPLE__
+                    if (n >= GLOB_NFEN) break;
+                    glob_tampons[n] = {pl->buf, 0, pl->size};
+#endif
                     const uint64_t t[4] = {pl->base, pl->dev, pl->size, 0};
                     memcpy(p + 0x610 + 32 * n, t, 32);
                     n++;
                 }
+#ifdef __APPLE__
+                glob_n = n;
+#endif
                 memcpy(p + GTAB, &n, 4);
                 memcpy(p + GTAB + 8, &g.fb_dev, 8);   // tampon de retour des adresses absentes (gxl_miss, glsl.py)
                 static bool plein = false;
@@ -8662,6 +8748,30 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
         w.pBufferInfo = &infos[k];
         writes.push_back(w);
     }
+#ifdef __APPLE__
+    VkDescriptorSet gset = VK_NULL_HANDLE;
+    if (cs->glob && !alloc_sets(1, &g.dsl_glob, &gset)) {
+        skip("compute descriptors exhausted", prog.label);
+        return;
+    }
+    if (cs->glob) {   // fenêtres de la table, dans son ordre (case k = entrée k), et tampon de retour (jeu GLOB_JEU)
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = gset;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        if (glob_n) {
+            w.dstBinding = GLOB_FENETRES;
+            w.descriptorCount = glob_n;
+            w.pBufferInfo = glob_tampons;
+            writes.push_back(w);
+        }
+        if (g.fb_ptr) {   // (tampon créé et lié à sa mémoire : voir glob_creer_retour)
+            w.dstBinding = GLOB_RETOUR;
+            w.descriptorCount = 1;
+            w.pBufferInfo = &glob_fb;
+            writes.push_back(w);
+        }
+    }
+#endif
     if (!writes.empty()) vkUpdateDescriptorSets(g.dev, (uint32_t)writes.size(), writes.data(), 0, nullptr);
     vkCmdBindPipeline(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     note_shader(cs);
@@ -8671,6 +8781,10 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
 #endif
         vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 2, 1, &g.texset, 0, nullptr);
     g.texset_calc = true;
+#ifdef __APPLE__
+    // jeux 0..2 de layout_glob identiques à ceux de layout : ceux déjà liés restent valides
+    if (gset) vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout_glob, GLOB_JEU, 1, &gset, 0, nullptr);
+#endif
     std::string mk;
     if (g.checkpoints) {
         char b[256];
