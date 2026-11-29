@@ -319,19 +319,46 @@ index 9772757..879f34b 100644
  	std::lock_guard<Lock> guard(group->lock);
  	auto it = group->entries.find(object);
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
-index ef8ca60..7c16485 100644
+index ef8ca60..f006f4c 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
-@@ -17,6 +17,8 @@
+@@ -17,6 +17,35 @@
   */
  
  #include "MVKImage.h"
++#include <string>
 +#include <unordered_set>
 +#include <mutex>
++
++// [SpaceAnimalsRecomp patch] window drawable timeline (acquired / present called / shown by macOS), dumped when
++// nextDrawable stalls, to see who holds the drawables
++struct RecompDrwEvt { double t; const void* surf; char kind; double extra; };
++static std::mutex g_recompDrwMx;
++static RecompDrwEvt g_recompDrw[48];
++static size_t g_recompDrwN = 0;
++static double recompDrwNow() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
++static void recompDrwNote(const void* surf, char kind, double extra = 0) {
++	std::lock_guard<std::mutex> lk(g_recompDrwMx);
++	g_recompDrw[g_recompDrwN++ % 48] = {recompDrwNow(), surf, kind, extra};
++}
++static std::string recompDrwDump() {
++	std::lock_guard<std::mutex> lk(g_recompDrwMx);
++	const double now = recompDrwNow();
++	std::string r;
++	const size_t n = std::min<size_t>(g_recompDrwN, 24);
++	for (size_t i = g_recompDrwN - n; i < g_recompDrwN; i++) {
++		const RecompDrwEvt& e = g_recompDrw[i % 48];
++		char b[64];
++		snprintf(b, sizeof b, " %c%03x@-%.0f", e.kind, (unsigned)(((uintptr_t)e.surf >> 4) & 0xfff), now - e.t);
++		r += b;
++		if (e.kind == 'S') { snprintf(b, sizeof b, "(late %.0f)", e.extra); r += b; }
++	}
++	return r;
++}
  #include "MVKQueue.h"
  #include "MVKSwapchain.h"
  #include "MVKSurface.h"
-@@ -1615,8 +1617,23 @@ static void signalAndUntrack(const MVKSwapchainSignaler& signaler) {
+@@ -1615,8 +1644,26 @@ static void signalAndUntrack(const MVKSwapchainSignaler& signaler) {
  			uint32_t attemptCnt = _swapchain->getImageCount();	// Attempt a resonable number of times
  			for (uint32_t attemptIdx = 0; !_mtlDrawable && attemptIdx < attemptCnt; attemptIdx++) {
  				uint64_t startTime = getPerformanceTimestamp();
@@ -346,6 +373,9 @@ index ef8ca60..7c16485 100644
 +					bool fresh;
 +					{ std::lock_guard<std::mutex> lk(recompMx); fresh = recompSeen.insert(surf).second; }
 +					const double ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - recompT0) / 1e6;
++					recompDrwNote(surf, 'A');
++					if (ms >= 50.0)
++						reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] drawable timeline (A acquired, P present called, S shown; ms ago):%s", recompDrwDump().c_str());
 +					if (fresh && recompSeen.size() > 3)
 +						reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] new window drawable surface #%zu (%lux%lu, nextDrawable %.1f ms)",
 +						              recompSeen.size(), (unsigned long)_mtlDrawable.texture.width, (unsigned long)_mtlDrawable.texture.height, ms);
@@ -355,6 +385,23 @@ index ef8ca60..7c16485 100644
  				hasInvalidFormat = _mtlDrawable && !_mtlDrawable.texture.pixelFormat;
  				if (hasInvalidFormat) { releaseMetalDrawable(); }
  			}
+@@ -1647,7 +1694,16 @@ static void signalAndUntrack(const MVKSwapchainSignaler& signaler) {
+ 	// Attach present handler before presenting to avoid race condition.
+ 	id<CAMetalDrawable> mtlDrwbl = getCAMetalDrawable();
+ 	MVKSwapchainSignaler signaler = getPresentationSignaler();
++	{
++		const void* surf = (__bridge const void*)mtlDrwbl.texture.iosurface;
++		[mtlDrwbl addPresentedHandler: ^(id<MTLDrawable> d) {
++			// presentedTime: when macOS showed it (0 if never shown); "late" = how long after now-ish
++			const double shownMs = d.presentedTime > 0 ? (CACurrentMediaTime() - d.presentedTime) * 1000.0 : -1.0;
++			recompDrwNote(surf, 'S', shownMs);
++		}];
++	}
+ 	[mtlCmdBuff addScheduledHandler: ^(id<MTLCommandBuffer> mcb) {
++		recompDrwNote((__bridge const void*)mtlDrwbl.texture.iosurface, 'P');
+ 
+ 		addPresentedHandler(mtlDrwbl, presentInfo, signaler);
+ 
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
 index dec4b45..bd4fa1a 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
