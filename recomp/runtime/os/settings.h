@@ -109,7 +109,13 @@ struct Settings {
     // Brouillard volumétrique du moteur (volumetric_fog, 2026-11-15) : false coupe render.volumetric_fog_enabled et sa
     // variante portable (recomp_cvars, svc_fs.cpp). Son calcul (volumetric_fog_light.comp) prend 25 ms par image sur
     // le Steam Deck, 82 % du GPU dans la cinématique du prologue ; coupé, celle-ci passe de 13-22 à 55-60 img/s.
+#ifdef __APPLE__
+    // macOS : son calcul lit la mémoire du jeu par pointeur, que le compilateur Metal des cartes AMD ne sait pas
+    // compiler (voir sans_memoire_globale, vk_render.cpp) : coupé par défaut, sinon un voile gris (2026-11-28)
+    bool volumetric_fog = false;
+#else
     bool volumetric_fog = true;
+#endif
     // Mode souris du jeu (hle_kbm.cpp) : la manette émulée devient une paire de Joy-Con 2 (svc_hid.cpp) et la souris
     // du PC devient le capteur souris du Joy-Con 2 droit, que le jeu suit dans son mode souris. Le clavier pilote
     // toujours la manette (keys) ; les boutons de la souris appuient sur des boutons de la manette (mouse_buttons).

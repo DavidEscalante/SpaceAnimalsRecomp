@@ -3,7 +3,7 @@
 # depuis son dossier, avec la copie du joueur (.nup). Le jeu lui-même reste dans recomp/build/full : l'app ne contient
 # que le script de lancement et l'icône (tirée de la copie du joueur, build/full/icone_jeu.jpg).
 #
-#   make_app.sh <copie.nup> [dossier de destination, défaut ~/Applications]
+#   make_app.sh <copie.nup> [dossier de destination, défaut ~/Applications] [image pour l'icône]
 set -euo pipefail
 NUP="${1:?usage: make_app.sh <game.nup> [destination folder]}"
 DEST="${2:-$HOME/Applications}"
@@ -31,13 +31,21 @@ EOF
 chmod +x "$APP/Contents/MacOS/starfox"
 
 ICONE=""
-if [ -f "$FULL/icone_jeu.jpg" ]; then
+# icône : celle de la copie (icone_jeu.jpg), sinon un carré pris au centre d'un instantané du jeu (RECOMP_SNAPSHOT),
+# donné en 3e argument
+SOURCE_ICONE="$FULL/icone_jeu.jpg"
+if [ ! -f "$SOURCE_ICONE" ] && [ -n "${3:-}" ] && [ -f "$3" ]; then
+    T0="$(mktemp -d)"
+    h=$(sips -g pixelHeight "$3" | awk '/pixelHeight/ {print $2}')
+    sips -c "$h" "$h" "$3" --out "$T0/carre.png" >/dev/null && SOURCE_ICONE="$T0/carre.png"
+fi
+if [ -f "$SOURCE_ICONE" ]; then
     T="$(mktemp -d)"
     mkdir "$T/icone.iconset"
     for s in 16 32 64 128 256 512; do
-        sips -z $s $s "$FULL/icone_jeu.jpg" -s format png --out "$T/icone.iconset/icon_${s}x${s}.png" >/dev/null
+        sips -z $s $s "$SOURCE_ICONE" -s format png --out "$T/icone.iconset/icon_${s}x${s}.png" >/dev/null
         d=$((s * 2))
-        sips -z $d $d "$FULL/icone_jeu.jpg" -s format png --out "$T/icone.iconset/icon_${s}x${s}@2x.png" >/dev/null
+        sips -z $d $d "$SOURCE_ICONE" -s format png --out "$T/icone.iconset/icon_${s}x${s}@2x.png" >/dev/null
     done
     iconutil -c icns "$T/icone.iconset" -o "$APP/Contents/Resources/icone.icns" && ICONE="icone"
     rm -r "$T"
