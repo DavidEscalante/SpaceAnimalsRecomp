@@ -105,7 +105,11 @@ struct Romfs {
                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
 #else
         nup = open(g_nup_path.c_str(), O_RDONLY | O_CLOEXEC);
+        #ifdef __APPLE__
+        if (nup >= 0) fcntl(nup, F_RDAHEAD, 0);   // macOS : lecture anticipée coupée (accès au hasard)
+#else
         if (nup >= 0) posix_fadvise(nup, 0, 0, POSIX_FADV_RANDOM);
+#endif
 #endif
         if (!nup_ouvert()) HLOG("fs", "container not found: %s", g_nup_path.c_str());
         const uint32_t NONE = 0xFFFFFFFFu, NB = 3;
@@ -388,8 +392,13 @@ const fs::path& save_root() {
 #else
         // Linux : $XDG_DATA_HOME, sinon ~/.local/share (équivalent de %APPDATA%)
         std::string donnees;
+#ifdef __APPLE__
+        // macOS : ~/Library/Application Support
+        if (const char* h = getenv("HOME"); h && *h) donnees = std::string(h) + "/Library/Application Support";
+#else
         if (const char* x = getenv("XDG_DATA_HOME"); x && *x) donnees = x;
         else if (const char* h = getenv("HOME"); h && *h) donnees = std::string(h) + "/.local/share";
+#endif
         const char* appdata = donnees.empty() ? nullptr : donnees.c_str();
 #endif
         if (!appdata || !*appdata) {   // pas de profil : ancien emplacement

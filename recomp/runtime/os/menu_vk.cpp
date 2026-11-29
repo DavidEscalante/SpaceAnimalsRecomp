@@ -28,6 +28,7 @@
 #include <string>
 
 #ifndef _WIN32
+#include "plat_linux.h"
 #include <unistd.h>   // readlink : dossier du jeu, pour la police du paquet (charger_polices)
 #endif
 
@@ -393,13 +394,16 @@ void charger_polices() {
     // Linux : Barlow, la police du launcher, fournie avec le paquet (<installation>/polices ; le jeu est dans
     // <installation>/recomp/build/full) ; à défaut une police courante du système
     if (!texte) {
-        char exe[4096];
-        const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-        std::string d(exe, n > 0 ? (size_t)n : 0);
+        std::string d = plat_exe_path();
         d = d.substr(0, d.find_last_of('/') + 1) + "../../../polices/";
         if ((texte = police_fichier(d + "Barlow-Regular.ttf", "Barlow"))) {
             nom = "Barlow";
             gras = police_fichier(d + "Barlow-SemiBold.ttf", "Barlow SemiBold");
+#ifdef __APPLE__
+        } else if ((texte = police_fichier("/System/Library/Fonts/Supplemental/Arial.ttf", "Arial"))) {   // macOS
+            nom = "Arial";
+            gras = police_fichier("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "Arial Bold");
+#endif
         }
     }
     static const char* const systeme[][2] = {

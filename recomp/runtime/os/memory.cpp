@@ -1534,8 +1534,13 @@ void engage_retirer(uint64_t a, uint64_t b) {   // verrou exclusif tenu
 }  // namespace
 
 void mem_init() {
+#ifdef __APPLE__
+    // macOS : pas de MAP_FIXED_NOREPLACE ; l'adresse demandée sert d'indice et le noyau la rend si elle est libre
+    void* p = mmap((void*)AS_BASE, AS_END - AS_BASE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#else
     void* p = mmap((void*)AS_BASE, AS_END - AS_BASE, PROT_NONE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
     if (p != (void*)AS_BASE) {
         const int err = errno;
         if (p != MAP_FAILED) munmap(p, AS_END - AS_BASE);   // noyau trop ancien (sans MAP_FIXED_NOREPLACE) : ailleurs
@@ -1634,7 +1639,13 @@ void mem_decommit(uint64_t addr, uint64_t size) {
             if (e <= c) continue;
             rendre(c, s);
             const uint64_t d = std::max(s, c);
+#ifdef __APPLE__
+            // macOS : MADV_DONTNEED ne remet pas les pages à zéro ; une nouvelle projection détacherait les pages du
+            // tampon Metal qui les importe : elles sont mises à zéro en place
+            memset((void*)d, 0, e - d);
+#else
             madvise((void*)d, e - d, MADV_DONTNEED);
+#endif
             c = e;
         }
         rendre(c, b);

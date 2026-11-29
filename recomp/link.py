@@ -90,6 +90,8 @@ def main():
                                     "-I" + os.path.join(build.RUNTIME, "third_party"), *plateforme.cible_linux(cxx)] + IMGUI_FLAGS
         if inc:
             flags.append("-I" + inc)
+        if plateforme.MAC:   # ucontext (fibres) : _XOPEN_SOURCE ; le reste des API de macOS : _DARWIN_C_SOURCE
+            flags += ["-D_XOPEN_SOURCE=700", "-D_DARWIN_C_SOURCE", "-Wno-deprecated-declarations"]
     flags_imgui = flags + [imgui_empreinte()]
     errs = []
     # compilés côte à côte (comme les lots du jeu) : la première fois, Dear ImGui ne rallonge presque pas l'étape
@@ -170,6 +172,10 @@ def main():
         cmd = [cxx, *plateforme.cible_linux(cxx), "-o", part, "@" + rsp, "-lpthread", "-ldl",
                "-Wl,-rpath,$ORIGIN/../../../outils/sdl3/lib:$ORIGIN/../../outils/sdl3/lib"]
         cmd += (["-L" + lib] if lib else []) + ["-lSDL3"]
+        if plateforme.MAC:   # pas de $ORIGIN : bibliothèques de l'app (Frameworks), sinon celles de Homebrew
+            cmd = [c for c in cmd if not c.startswith("-Wl,-rpath,$ORIGIN")]
+            cmd += ["-Wl,-rpath,@executable_path/../Frameworks", "-Wl,-rpath,@executable_path"]
+            cmd += (["-Wl,-rpath," + lib] if lib else [])
     env = None
     if plateforme.LINUX:
         # cache de zig de l'édition de liens (libc++ compilée une fois) : le nôtre, pas ~/.cache/zig de l'utilisateur.

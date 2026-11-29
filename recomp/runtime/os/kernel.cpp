@@ -14,8 +14,6 @@
 #include <windows.h>
 #else
 #include "plat_linux.h"
-#include <linux/futex.h>
-#include <sys/syscall.h>
 #endif
 
 #include <algorithm>
@@ -52,6 +50,7 @@ struct KThread : KObject {
 #else
     pthread_t host{};
     bool host_ok = false;
+    std::atomic<bool> host_fini{false};   // fil hôte revenu (macOS : remplace pthread_tryjoin_np)
     std::atomic<uint32_t> wake_seq{0};   // mot du futex de réveil (incrémenté par wake)
 #endif
     bool started = false, exited = false;
@@ -114,6 +113,13 @@ double memoire_validable_libre_go() {
     MEMORYSTATUSEX m{};
     m.dwLength = sizeof m;
     return GlobalMemoryStatusEx(&m) ? m.ullAvailPageFile / 1073741824.0 : 0.0;   // Go binaires, comme la RAM
+#elif defined(__APPLE__)
+    // macOS : pages libres, inactives, purgeables et spéculatives (le swap grandit à la demande : non compté)
+    vm_statistics64_data_t v{};
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&v, &n) != KERN_SUCCESS) return 0.0;
+    const uint64_t pages = (uint64_t)v.free_count + v.inactive_count + v.purgeable_count + v.speculative_count;
+    return pages * (double)vm_page_size / 1073741824.0;
 #else
     // Linux : mémoire disponible + fichier d'échange libre (/proc/meminfo, en Ko)
     FILE* f = fopen("/proc/meminfo", "r");
@@ -285,7 +291,7 @@ bool block(std::unique_lock<std::mutex>& lk, KThread* t, int64_t timeout_ns) {
             pts = &ts;
         }
         lk.unlock();
-        syscall(SYS_futex, (uint32_t*)&t->wake_seq, FUTEX_WAIT_PRIVATE, seq, pts, nullptr, 0);
+        plat_futex_attendre((uint32_t*)&t->wake_seq, seq, pts);
         lk.lock();
     }
     return true;
@@ -325,7 +331,7 @@ void wake(KThread* t, uint32_t result, int32_t index = -1) {
     if (t->wake_ev) SetEvent(t->wake_ev);
 #else
     t->wake_seq.fetch_add(1, std::memory_order_release);
-    syscall(SYS_futex, (uint32_t*)&t->wake_seq, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+    plat_futex_reveiller_un((uint32_t*)&t->wake_seq);
 #endif
 }
 
@@ -453,6 +459,7 @@ void start_host_thread(KThread* t) {
         t_plat_sortie = &sortie;
         if (!setjmp(sortie)) thread_proc(p);
         t_plat_sortie = nullptr;
+        ((KThread*)p)->host_fini.store(true);
         return nullptr;
     }, t);
     pthread_attr_destroy(&at);
@@ -548,7 +555,13 @@ int run_main_thread(uint64_t entry, uint64_t a0, uint64_t a1, uint64_t a2, uint6
     WaitForSingleObject(t->host, INFINITE);
 #else
     // fil principal : fenêtre et événements de SDL (present.cpp) jusqu'à la fin du thread principal du jeu
+    #ifdef __APPLE__
+    // macOS : pas de pthread_tryjoin_np ; le fil hôte a-t-il fini ? (drapeau posé par le fil à sa sortie, host_fini)
+    gfx_boucle_principale([](void* p) { return ((std::atomic<bool>*)p)->load(); }, &t->host_fini);
+    pthread_join(t->host, nullptr);
+#else
     gfx_boucle_principale([](void* p) { return pthread_tryjoin_np(*(pthread_t*)p, nullptr) == 0; }, &t->host);
+#endif
 #endif
     HLOG("kernel", "the main thread has finished");
     return 0;

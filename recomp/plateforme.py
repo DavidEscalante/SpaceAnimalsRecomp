@@ -8,7 +8,12 @@ l'édition de liens. SDL3 (fenêtre, son, manettes) et glslang sont fournis auss
 import os
 import sys
 
-LINUX = sys.platform.startswith("linux")
+# macOS (portage Mac) : même chemin que Linux partout où il s'agit de POSIX (pas de .exe, pas de windll, SDL3) ;
+# seuls le compilateur (clang d'Apple), l'édition de liens et la lecture de la mémoire (sysctl, ps) diffèrent, ici.
+MAC = sys.platform == "darwin"
+LINUX = sys.platform.startswith("linux") or MAC   # « POSIX » : vrai aussi sur Mac
+# macOS 14.4 : os_sync_wait_on_address (équivalent du futex, kernel.cpp)
+CIBLE_MAC = "14.4"
 EXE = "" if LINUX else ".exe"            # suffixe des exécutables (recomp_main, lanceur)
 ICI = os.path.dirname(os.path.abspath(__file__))   # recomp/
 RACINE = os.path.dirname(ICI)
@@ -39,6 +44,8 @@ def zig_cxx():
     choix = os.environ.get("RECOMP_CXX")
     if choix:
         return choix
+    if MAC:   # clang d'Apple (outils en ligne de commande de Xcode : xcode-select --install)
+        return "/usr/bin/clang++"
     zig = outil("zig", "zig")
     if not zig:
         import shutil
@@ -75,17 +82,26 @@ def enveloppe_zig(zig):
 
 
 def est_zig(cxx):
+    if MAC:
+        return False
     return os.path.basename(str(cxx)) == "c++" and os.path.exists(os.path.join(os.path.dirname(str(cxx)), "zig"))
 
 
 def cible_linux(cxx):
     """Drapeaux de cible du compilateur Linux (zig : glibc 2.31 ; clang du système : sa glibc)."""
+    if MAC:
+        return ["-arch", "x86_64", "-mmacosx-version-min=" + CIBLE_MAC]
     return ["-target", CIBLE_LINUX] if est_zig(cxx) else ["--target=x86_64-linux-gnu"]
 
 
 def sdl3():
-    """(dossier des en-têtes, dossier de libSDL3.so) fournis avec le paquet, ou (None, None)."""
+    """(dossier des en-têtes, dossier de libSDL3.so) fournis avec le paquet, ou (None, None).
+    Mac : SDL3 de Homebrew (brew install sdl3) si le paquet n'en fournit pas."""
     inc, lib = outil("sdl3", "include"), outil("sdl3", "lib")
+    if not (inc and lib) and MAC:
+        for pre in (os.environ.get("HOMEBREW_PREFIX") or "", "/usr/local", "/opt/homebrew"):
+            if pre and os.path.exists(os.path.join(pre, "include", "SDL3", "SDL.h")):
+                return os.path.join(pre, "include"), os.path.join(pre, "lib")
     return (inc, lib) if inc and lib else (None, None)
 
 
@@ -95,7 +111,36 @@ def glslang():
         p = outil("glslang", "bin", nom)
         if p:
             return p
+    if MAC:   # Homebrew (brew install glslang)
+        import shutil
+        return shutil.which("glslang") or shutil.which("glslangValidator")
     return None
+
+
+def _sysctl(nom):
+    import subprocess
+    return subprocess.run(["sysctl", "-n", nom], capture_output=True, text=True).stdout.strip()
+
+
+def _memoire_libre_mac():
+    """RAM disponible (pages libres, inactives, purgeables, spéculatives) et swap libre (vm.swapusage), en octets.
+    macOS agrandit le swap à la demande : le « validable » compte la RAM totale en plus."""
+    import subprocess
+    sortie = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+    page = 4096
+    v = {}
+    for ligne in sortie.splitlines():
+        if "page size of" in ligne:
+            page = int(ligne.split("page size of")[1].split()[0])
+        k, _, reste = ligne.partition(":")
+        try:
+            v[k.strip()] = int(reste.strip().rstrip("."))
+        except ValueError:
+            pass
+    pages = sum(v.get(k, 0) for k in ("Pages free", "Pages inactive", "Pages purgeable", "Pages speculative"))
+    ram = pages * page
+    total = int(_sysctl("hw.memsize") or 0)
+    return ram, ram + total
 
 
 def _meminfo():
@@ -116,6 +161,9 @@ def memoire_libre():
     if os.environ.get("RECOMP_MEM_LIBRE_GO"):
         v = float(os.environ["RECOMP_MEM_LIBRE_GO"])
         return v, v
+    if MAC:
+        ram, validable = _memoire_libre_mac()
+        return ram / 1e9, validable / 1e9
     if LINUX:
         m = _meminfo()
         ram = m.get("MemAvailable", 0)
@@ -137,6 +185,10 @@ def memoire_libre():
 def _enfants_linux(pid):
     """pids des enfants directs (/proc/<pid>/task/*/children ; sinon le ppid de chaque /proc/<n>/stat)."""
     enfants = []
+    if MAC:
+        import subprocess
+        r = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout
+        return [int(x) for x in r.split() if x.isdigit()]
     try:
         for t in os.listdir(f"/proc/{pid}/task"):
             with open(f"/proc/{pid}/task/{t}/children") as f:
@@ -166,6 +218,14 @@ def memoire_processus_linux(pid):
         if p in vus:
             continue
         vus.add(p)
+        if MAC:   # ps : taille résidente en Ko (pas de pic sous macOS)
+            import subprocess
+            r = subprocess.run(["ps", "-o", "rss=", "-p", str(p)], capture_output=True, text=True).stdout.strip()
+            if not r.isdigit():
+                continue
+            total += int(r) * 1024
+            a_voir += _enfants_linux(p)
+            continue
         try:
             with open(f"/proc/{p}/status") as f:
                 v = [int(l.split()[1]) * 1024 for l in f if l.startswith(("VmHWM:", "VmRSS:"))]
@@ -178,6 +238,8 @@ def memoire_processus_linux(pid):
 
 def avx2():
     """Le processeur a-t-il l'AVX2 ? (Linux : /proc/cpuinfo ; Windows : IsProcessorFeaturePresent)"""
+    if MAC:
+        return "AVX2" in _sysctl("machdep.cpu.leaf7_features").split()
     if LINUX:
         try:
             with open("/proc/cpuinfo") as f:
@@ -194,7 +256,9 @@ def avx2():
 def dossier_donnees():
     """Dossier des données du joueur hors de l'installation : %APPDATA%\\SpaceAnimalsRecomp sous Windows,
     $XDG_DATA_HOME/SpaceAnimalsRecomp (~/.local/share/…) sous Linux, comme runtime/os/svc_fs.cpp. None si inconnu."""
-    if LINUX:
+    if MAC:   # comme svc_fs.cpp : ~/Library/Application Support/SpaceAnimalsRecomp
+        base = os.path.join(os.environ["HOME"], "Library", "Application Support") if os.environ.get("HOME") else None
+    elif LINUX:
         base = os.environ.get("XDG_DATA_HOME") or (os.path.join(os.environ["HOME"], ".local", "share")
                                                    if os.environ.get("HOME") else None)
     else:

@@ -5,15 +5,39 @@
 #pragma once
 #ifndef _WIN32
 
+#ifdef __APPLE__
+// macOS : ucontext (fibres) n'est exposé qu'avec _XOPEN_SOURCE ; _DARWIN_C_SOURCE garde le reste des API
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#endif
+
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#include <mach-o/dyld.h>
+// (pas <mach/mach.h> : il déclare un panic() qui entre en conflit avec celui du runtime)
+#include <mach/mach_host.h>
+#include <mach/mach_init.h>
+#include <mach/host_info.h>
+#include <mach/vm_page_size.h>
+#include <mach/vm_statistics.h>
+#include <libproc.h>
+#include <sys/sysctl.h>
+#else
 #include <malloc.h>
+#endif
 #include <pthread.h>
 #include <string>
+#include <vector>
 #include <sched.h>
 #include <strings.h>
 #include <sys/mman.h>
@@ -31,6 +55,44 @@
 #endif
 #ifndef INFINITE
 #define INFINITE 0xFFFFFFFFu
+#endif
+#ifdef __APPLE__
+// Linux seulement : sans effet sur macOS (les pages ne prennent de la RAM qu'au premier accès de toute façon)
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
+#ifndef MAP_STACK
+#define MAP_STACK 0
+#endif
+#define st_mtim st_mtimespec
+inline uint64_t gettid() {
+    uint64_t t = 0;
+    pthread_threadid_np(nullptr, &t);
+    return t;
+}
+// sysinfo de Linux : seuls totalram, freeram et mem_unit servent au runtime (journal, choix du GPU)
+struct sysinfo {
+    unsigned long long totalram = 0, freeram = 0;
+    unsigned mem_unit = 1;
+};
+inline int sysinfo(struct sysinfo* si) {
+    uint64_t t = 0;
+    size_t n = sizeof t;
+    sysctlbyname("hw.memsize", &t, &n, nullptr, 0);
+    si->totalram = t;
+    vm_statistics64_data_t v{};
+    mach_msg_type_number_t c = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&v, &c) == KERN_SUCCESS)
+        si->freeram = ((uint64_t)v.free_count + v.inactive_count + v.purgeable_count) * vm_page_size;
+    si->mem_unit = 1;
+    return 0;
+}
+// registres d'un contexte de signal : pointeur d'instruction, code d'erreur de la faute de page (bit 1 : écriture)
+#define PLAT_UC_RIP(uc) ((uint64_t)(uc)->uc_mcontext->__ss.__rip)
+#define PLAT_UC_ERR(uc) ((uint64_t)(uc)->uc_mcontext->__es.__err)
+#else
+#define PLAT_UC_RIP(uc) ((uint64_t)(uc)->uc_mcontext.gregs[REG_RIP])
+#define PLAT_UC_ERR(uc) ((uint64_t)(uc)->uc_mcontext.gregs[REG_ERR])
 #endif
 
 // ---------------------------------------------------------------- temps
@@ -62,9 +124,21 @@ inline void plat_sleep_ns(int64_t ns) {
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const uint64_t fin = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + (uint64_t)ns;
+#ifdef __APPLE__
+    // macOS : pas de clock_nanosleep ; nanosleep relatif, recalculé après une interruption
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        const uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+        if (now >= fin) return;
+        const uint64_t r = fin - now;
+        timespec d{(time_t)(r / 1000000000ull), (long)(r % 1000000000ull)};
+        if (nanosleep(&d, nullptr) == 0) return;
+    }
+#else
     ts.tv_sec = (time_t)(fin / 1000000000ull);
     ts.tv_nsec = (long)(fin % 1000000000ull);
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
+#endif
 }
 inline void Sleep(uint32_t ms) {
     if (ms == INFINITE)
@@ -77,6 +151,29 @@ inline void Sleep(uint32_t ms) {
 }
 inline int SwitchToThread() { return sched_yield() == 0; }
 #define YieldProcessor() __builtin_ia32_pause()
+
+// ---------------------------------------------------------------- attente sur un mot (futex)
+#ifdef __APPLE__
+#include <os/os_sync_wait_on_address.h>
+// macOS 14.4+ : os_sync_wait_on_address (délai relatif en ns), équivalent de FUTEX_WAIT_PRIVATE / FUTEX_WAKE_PRIVATE
+inline void plat_futex_attendre(uint32_t* mot, uint32_t attendu, const timespec* delai) {
+    if (delai) {
+        const uint64_t ns = (uint64_t)delai->tv_sec * 1000000000ull + (uint64_t)delai->tv_nsec;
+        os_sync_wait_on_address_with_timeout(mot, attendu, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME,
+                                             ns ? ns : 1);
+    } else {
+        os_sync_wait_on_address(mot, attendu, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
+    }
+}
+inline void plat_futex_reveiller_un(uint32_t* mot) { os_sync_wake_by_address_any(mot, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE); }
+#else
+#include <linux/futex.h>
+#include <sys/syscall.h>
+inline void plat_futex_attendre(uint32_t* mot, uint32_t attendu, const timespec* delai) {
+    syscall(SYS_futex, mot, FUTEX_WAIT_PRIVATE, attendu, delai, nullptr, 0);
+}
+inline void plat_futex_reveiller_un(uint32_t* mot) { syscall(SYS_futex, mot, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0); }
+#endif
 
 // ---------------------------------------------------------------- verrous SRW (lecteurs / rédacteur)
 typedef pthread_rwlock_t SRWLOCK;
@@ -93,7 +190,11 @@ inline void* _aligned_malloc(size_t n, size_t a) {
     return posix_memalign(&p, a < sizeof(void*) ? sizeof(void*) : a, n ? n : 1) ? nullptr : p;
 }
 inline void _aligned_free(void* p) { free(p); }
+#ifdef __APPLE__
+inline size_t _msize(void* p) { return malloc_size(p); }
+#else
 inline size_t _msize(void* p) { return malloc_usable_size(p); }
+#endif
 inline int _stricmp(const char* a, const char* b) { return strcasecmp(a, b); }
 inline int _strnicmp(const char* a, const char* b, size_t n) { return strncasecmp(a, b, n); }
 inline int _putenv_s(const char* n, const char* v) { return setenv(n, v, 1); }
@@ -109,8 +210,15 @@ inline unsigned long GetCurrentProcessId() { return (unsigned long)getpid(); }
 // Dossier de l'exécutable, avec le séparateur final (équivalent de GetModuleFileName + coupe au dernier « \ »)
 inline std::string plat_exe_path() {
     char b[MAX_PATH] = {};
+#ifdef __APPLE__
+    uint32_t t = sizeof b;
+    if (_NSGetExecutablePath(b, &t) != 0) return std::string();
+    char r[MAX_PATH] = {};
+    return realpath(b, r) ? std::string(r) : std::string(b);
+#else
     const ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
     return n > 0 ? std::string(b, (size_t)n) : std::string();
+#endif
 }
 // GetModuleFileNameA(nullptr, …) : seul usage du runtime, le chemin de l'exécutable
 inline unsigned GetModuleFileNameA(void*, char* b, unsigned n) {
@@ -294,7 +402,12 @@ inline HANDLE GetCurrentProcess() { return (HANDLE)(intptr_t)-1; }
 #define THREAD_PRIORITY_BELOW_NORMAL (-1)
 inline HANDLE GetCurrentThread() { return (HANDLE)(intptr_t)-2; }
 inline BOOL SetThreadPriority(HANDLE, int prio) {   // fil courant seulement (seul usage)
+#ifdef __APPLE__
+    // macOS : classe de qualité de service du fil (pas de nice par fil)
+    return pthread_set_qos_class_self_np(prio < 0 ? QOS_CLASS_UTILITY : QOS_CLASS_USER_INITIATED, 0) == 0;
+#else
     return setpriority(PRIO_PROCESS, (id_t)gettid(), prio < 0 ? 5 : 0) == 0;
+#endif
 }
 // Protection de pages (suivi des sommets RECOMP_VB_VRAM) : mprotect, ancienne protection non relue
 #define PAGE_READONLY 0x02u
@@ -315,6 +428,20 @@ struct PROCESS_MEMORY_COUNTERS_EX : PROCESS_MEMORY_COUNTERS {
 };
 // RAM du processus (VmRSS), mémoire privée (RssAnon + VmSwap) comme « mémoire engagée », fautes de page (stat)
 inline BOOL K32GetProcessMemoryInfo(HANDLE h, PROCESS_MEMORY_COUNTERS* m, DWORD cb) {
+#ifdef __APPLE__
+    // macOS : proc_pid_rusage (empreinte physique, pic, fautes de page) pour ce processus ou un autre (pid)
+    const pid_t pid = h == GetCurrentProcess() ? getpid() : (pid_t)(intptr_t)h;
+    rusage_info_v4 ri{};
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t*)&ri) != 0) return 0;
+    memset((char*)m + sizeof(DWORD), 0, cb - sizeof(DWORD));
+    m->WorkingSetSize = (size_t)ri.ri_resident_size;
+    m->PeakWorkingSetSize = (size_t)ri.ri_lifetime_max_phys_footprint;
+    m->PagefileUsage = (size_t)ri.ri_phys_footprint;
+    m->PeakPagefileUsage = (size_t)ri.ri_lifetime_max_phys_footprint;
+    if (cb >= sizeof(PROCESS_MEMORY_COUNTERS_EX)) ((PROCESS_MEMORY_COUNTERS_EX*)m)->PrivateUsage = m->PagefileUsage;
+    m->PageFaultCount = (DWORD)ri.ri_pageins;
+    return 1;
+#else
     const long pid = h == GetCurrentProcess() ? (long)getpid() : (long)(intptr_t)h;
     char chemin[64];
     snprintf(chemin, sizeof chemin, "/proc/%ld/status", pid);
@@ -341,6 +468,7 @@ inline BOOL K32GetProcessMemoryInfo(HANDLE h, PROCESS_MEMORY_COUNTERS* m, DWORD 
         fclose(s);
     }
     return 1;
+#endif
 }
 
 #endif  // !_WIN32

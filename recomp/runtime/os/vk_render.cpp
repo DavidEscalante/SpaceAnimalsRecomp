@@ -26,14 +26,42 @@
 #include "plat_linux.h"
 #include <dlfcn.h>
 #include <signal.h>
+#ifndef __APPLE__
 #include <sys/sysinfo.h>
+#endif
 #include <sys/wait.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 typedef void* HWND;
 inline HMODULE LoadLibraryW(const wchar_t*) {
+#ifdef __APPLE__
+    // macOS : chargeur Vulkan (à côté de l'exécutable dans l'app, sinon Homebrew), sinon MoltenVK seul
+    for (const char* n : {"@executable_path/../Frameworks/libvulkan.1.dylib", "@executable_path/libvulkan.1.dylib",
+                          "libvulkan.1.dylib", "/usr/local/lib/libvulkan.1.dylib", "/opt/homebrew/lib/libvulkan.1.dylib",
+                          "@executable_path/../Frameworks/libMoltenVK.dylib", "libMoltenVK.dylib"})
+        if (void* l = dlopen(n, RTLD_NOW | RTLD_GLOBAL)) return l;
+    return nullptr;
+#else
     void* l = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_GLOBAL);
     return l ? l : dlopen("libvulkan.so", RTLD_NOW | RTLD_GLOBAL);
+#endif
+}
+// macOS : MoltenVK est un pilote « de portabilité », que le chargeur ne montre qu'avec cette extension d'instance
+inline void portabilite_instance(VkInstanceCreateInfo& ici, std::vector<const char*>& iext) {
+#ifdef __APPLE__
+    for (const char* e : iext)
+        if (!strcmp(e, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+            ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+            goto fin;
+        }
+    iext.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+    ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+fin:
+    ici.enabledExtensionCount = (uint32_t)iext.size();
+    ici.ppEnabledExtensionNames = iext.data();
+#else
+    (void)ici, (void)iext;
+#endif
 }
 inline void* GetProcAddress(HMODULE m, const char* nom) { return dlsym(m, nom); }
 #endif
@@ -876,6 +904,8 @@ bool carte_prevue(std::string* nom, uint32_t* fabricant) {
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
+    std::vector<const char*> iext_p;
+    portabilite_instance(ici, iext_p);
     VkInstance inst = VK_NULL_HANDLE;
     if (creer(&ici, nullptr, &inst) != VK_SUCCESS) return false;
     const auto detruire = (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
@@ -950,6 +980,7 @@ bool init(HWND hwnd) {
     ici.pApplicationInfo = &app;
     ici.enabledExtensionCount = (uint32_t)iext.size();
     ici.ppEnabledExtensionNames = iext.data();
+    portabilite_instance(ici, iext);
     VKCHK(vkCreateInstance(&ici, nullptr, &g.inst));
     if (!load_instance_fns()) return false;
     uint32_t n = 0;
@@ -1184,6 +1215,41 @@ bool init(HWND hwnd) {
         HLOG("vk", "fragment shaders: full pixel quads (VK_KHR_shader_quad_control), helper pixels take part in votes");
     }
     if (avec_dlss) dlss::extensions_peripherique(g.inst, g.pd, g.props, exts, dext);   // NGX : toutes ou aucune
+    if (has("VK_KHR_portability_subset")) dext.push_back("VK_KHR_portability_subset");   // MoltenVK : obligatoire
+    {
+        // Fonctionnalités demandées ramenées à celles que la carte offre (MoltenVK : pas d'atomiques 64 bits sur les
+        // tampons, robustesse 2 sans ses fonctionnalités…) : une seule absente faisait échouer vkCreateDevice.
+        // Chaque retrait est écrit au journal.
+        VkPhysicalDeviceRobustness2FeaturesEXT s_rb2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+        VkPhysicalDeviceDepthClipControlFeaturesEXT s_dcc{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT};
+        VkPhysicalDeviceVulkan13Features s13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        VkPhysicalDeviceVulkan12Features s12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceVulkan11Features s11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+        VkPhysicalDeviceFeatures2 s2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        s2.pNext = &s11, s11.pNext = &s12, s12.pNext = &s13;
+        s13.pNext = robust2 ? (void*)&s_rb2 : nullptr;
+        if (g.depth_clip_control) {
+            if (robust2) s_rb2.pNext = &s_dcc;
+            else s13.pNext = &s_dcc;
+        }
+        vkGetPhysicalDeviceFeatures2(g.pd, &s2);
+        auto couper = [](const char* nom, void* voulu, const void* offert, size_t debut, size_t taille) {
+            VkBool32* v = (VkBool32*)((char*)voulu + debut);
+            const VkBool32* o = (const VkBool32*)((const char*)offert + debut);
+            for (size_t i = 0; i < (taille - debut) / sizeof(VkBool32); i++)
+                if (v[i] && !o[i]) {
+                    HLOG("vk", "feature not offered by this GPU, left off: %s[%zu]", nom, i);
+                    v[i] = VK_FALSE;
+                }
+        };
+        constexpr size_t E = offsetof(VkPhysicalDeviceVulkan11Features, storageBuffer16BitAccess);   // après sType, pNext
+        couper("features", &f2.features, &s2.features, 0, sizeof(VkPhysicalDeviceFeatures));
+        couper("vulkan11", &f11, &s11, E, sizeof f11);
+        couper("vulkan12", &f12, &s12, E, sizeof f12);
+        couper("vulkan13", &f13, &s13, E, sizeof f13);
+        if (robust2) couper("robustness2", &rb2, &s_rb2, E, sizeof rb2);
+        if (g.depth_clip_control) couper("depthClipControl", &dcc, &s_dcc, E, sizeof dcc);
+    }
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = g.qf;

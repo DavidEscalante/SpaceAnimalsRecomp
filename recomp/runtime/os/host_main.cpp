@@ -20,7 +20,9 @@
 #include <execinfo.h>
 #include <signal.h>
 #include <cpuid.h>
+#ifndef __APPLE__
 #include <sys/sysinfo.h>
+#endif
 #include <sys/utsname.h>
 #include <ucontext.h>
 #endif
@@ -30,7 +32,11 @@
 #include <csignal>
 #include <exception>
 #include <new>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#else
 #include <malloc.h>
+#endif
 #include <vector>
 #include <chrono>
 #include <cstdio>
@@ -232,9 +238,9 @@ std::atomic<int> g_crashing{0};
 // code d'erreur de la faute de page (bit 1 : écriture).
 void sig_crash(int sig, siginfo_t* si, void* ucv) {
     const ucontext_t* uc = (const ucontext_t*)ucv;
-    const uint64_t rip = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
+    const uint64_t rip = PLAT_UC_RIP(uc);
     const uint64_t a = (uint64_t)si->si_addr;
-    const bool ecriture = (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0;
+    const bool ecriture = (PLAT_UC_ERR(uc) & 2) != 0;
     if (sig == SIGSEGV && mem_fault(a, ecriture)) return;   // (rien à engager sous Linux : toujours 0)
     if (g_crashing++) {
         for (;;) pause();
