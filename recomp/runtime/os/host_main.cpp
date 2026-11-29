@@ -839,6 +839,15 @@ int main(int argc, char** argv) {
         setlocale(LC_NUMERIC, "C");
     }
 #endif
+#ifdef __APPLE__
+    // Réglages de MoltenVK, posés avant SDL : SDL charge Vulkan dès la création de la fenêtre, et MoltenVK lit son
+    // environnement une seule fois, à ce moment-là (posés plus tard dans vk_render.cpp, ils restaient sans effet).
+    //  - soumissions asynchrones : MoltenVK traduit les commandes en Metal sur son propre fil (13,5 → 3,4 ms par
+    //    image sur le fil du rendu à l'entraînement, 2026-11-28) ;
+    //  - délai de 60 s pour une compilation Metal dont le service plante (sinon attente sans fin).
+    setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
+    setenv("MVK_CONFIG_METAL_COMPILE_TIMEOUT", "60000000000", 0);
+#endif
     dpi_compatible();   // avant toute fenêtre (et avant SDL)
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
