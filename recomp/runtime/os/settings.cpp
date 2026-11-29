@@ -38,6 +38,12 @@ refresh_rate = 60
 ; Résolution de sortie : auto (d'après l'écran principal), 720, 1080, 1440 ou 2160.
 resolution = auto
 
+; Format d'image : 16:9 (comme la console), auto (celui de l'écran : 21:9, 32:9…) ou imposé (21:9, 32:9, 43:18).
+; Plus large que 16:9 : vue plus large à la hauteur de « resolution », HUD au centre.
+; Aspect ratio: 16:9 (as on the console), auto (the screen's: 21:9, 32:9...) or forced (21:9, 32:9, 43:18).
+; Wider than 16:9: a wider view at the height of "resolution", HUD in the centre.
+aspect_ratio = 16:9
+
 ; Rendu interne à la résolution de sortie (true),
 ; ou à 50 % puis agrandi comme sur la console (false).
 native_resolution = true
@@ -384,6 +390,15 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         if (parse_int(v, &n) && n >= 0 && n <= 100) g_settings.vibration = (int)n;
         else if (parse_bool(v, &b)) g_settings.vibration = b ? 100 : 0;
         else HLOG("cfg", "%s: vibration = '%s' invalid (0 to 100): ignored", src, v.c_str());
+    } else if (k == "aspect_ratio") {
+        std::string t = v;
+        for (auto& c : t) c = (char)tolower((unsigned char)c);
+        int a = 0, b = 0;
+        if (t == "auto") g_settings.aspect_w = g_settings.aspect_h = 0;
+        else if ((sscanf(t.c_str(), "%d:%d", &a, &b) == 2 || sscanf(t.c_str(), "%dx%d", &a, &b) == 2) && a > 0 && b > 0 &&
+                 a <= 100000 && b <= 100000)
+            g_settings.aspect_w = a, g_settings.aspect_h = b;
+        else HLOG("cfg", "%s: aspect_ratio = '%s' invalid (16:9, auto, 21:9, 32:9...): ignored", src, v.c_str());
     } else if (k == "volumetric_fog") {
         bool b;
         if (parse_bool(v, &b)) g_settings.volumetric_fog = b;
@@ -728,6 +743,7 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_FAST_RENDERING")) apply("fast_rendering", e, "RECOMP_FAST_RENDERING");
     if (const char* e = getenv("RECOMP_FRAME_PACING")) apply("frame_pacing", e, "RECOMP_FRAME_PACING");
     if (const char* e = getenv("RECOMP_VOLUMETRIC_FOG")) apply("volumetric_fog", e, "RECOMP_VOLUMETRIC_FOG");
+    if (const char* e = getenv("RECOMP_ASPECT_RATIO")) apply("aspect_ratio", e, "RECOMP_ASPECT_RATIO");
     if (const char* e = getenv("RECOMP_SHOW_FPS")) apply("show_fps", e, "RECOMP_SHOW_FPS");
     for (int i = 1; i + 1 < argc; i++) {
         std::string a = argv[i];

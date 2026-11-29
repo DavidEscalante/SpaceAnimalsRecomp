@@ -75,19 +75,46 @@ void vi_get_native_window(CPUState* ctx) {
 // Résolution d'affichage émulée : RECOMP_RESOLUTION = 720 | 1080 (défaut) | 1440 | 2160.
 // Index = valeur de nn::vi::BufferMaxResolution (table du moteur : 720p, 1080p, 1440p, 2160p).
 const uint32_t kDisplayW[4] = {1280, 1920, 2560, 3840}, kDisplayH[4] = {720, 1080, 1440, 2160};
-int display_mode() {
-    static int m = [] {
+// Taille de l'écran annoncée au jeu (ListDisplays) et mode de tampons (BufferMaxResolution). Le moteur rend à la
+// taille de l'écran annoncé, bornée par les tampons du mode : pour un format plus large que 16:9 (aspect_ratio,
+// settings.h), l'écran annoncé a la hauteur choisie et la largeur du format, et le mode est le plus petit dont les
+// tampons le contiennent (3440×1440 → tampons 3840×2160). 2026-11-29 : avec le mode 1440p, le moteur prenait d'abord
+// 3440×1440 puis revenait à 2560×1440 ; ses variables render.present_resolution_* restent sans effet.
+struct Ecran { uint32_t w, h; int mode; };
+static Ecran ecran_annonce() {
+    static const Ecran e = [] {
         int v = settings().resolution;   // recomp.ini : resolution (0 = auto)
-        if (v <= 0) {   // auto : plus grand mode qui tient dans l'écran principal de l'hôte
-            int sw = 0, sh = 0;
-            gfx_screen_size(&sw, &sh);
+        int sw = 0, sh = 0;
+        gfx_screen_size(&sw, &sh);
+        if (v <= 0)   // auto : plus grand mode qui tient dans l'écran principal de l'hôte
             v = sw >= 3840 && sh >= 2160 ? 2160 : sw >= 2560 && sh >= 1440 ? 1440 : sw >= 1920 && sh >= 1080 ? 1080 : 720;
-        }
         int mode = v >= 2160 ? 3 : v >= 1440 ? 2 : v >= 1080 ? 1 : 0;
-        HLOG("gfx", "virtual display: %ux%u at %d Hz", kDisplayW[mode], kDisplayH[mode], settings().refresh_rate);
-        return mode;
+        Ecran r{kDisplayW[mode], kDisplayH[mode], mode};
+        int aw = settings().aspect_w, ah = settings().aspect_h;
+        if (aw <= 0 || ah <= 0) aw = sw, ah = sh;   // auto : format de l'écran
+        if (aw > 0 && ah > 0 && (int64_t)aw * 9 > (int64_t)ah * 16 + ah / 8) {   // nettement plus large que 16:9
+            uint32_t h = kDisplayH[mode];
+            uint32_t w = (uint32_t)(((uint64_t)h * aw / ah + 4) / 8 * 8);
+            if (w > kDisplayW[3]) {   // trop large même pour les tampons 2160p : hauteur réduite
+                w = kDisplayW[3];
+                h = (uint32_t)(((uint64_t)w * ah / aw) / 8 * 8);
+            }
+            int m = 0;
+            while (m < 3 && (kDisplayW[m] < w || kDisplayH[m] < h)) m++;
+            r = {w, h, m};
+            HLOG("gfx", "aspect ratio %d:%d: virtual display %ux%u (buffers of the %up mode)", aw, ah, w, h, kDisplayH[m]);
+        } else if (settings().aspect_w > 0 && (int64_t)aw * 9 < (int64_t)ah * 16) {
+            HLOG("gfx", "aspect ratio %d:%d narrower than 16:9: not supported, 16:9 kept", aw, ah);
+        }
+        HLOG("gfx", "virtual display: %ux%u at %d Hz", r.w, r.h, settings().refresh_rate);
+        return r;
     }();
-    return m;
+    return e;
+}
+int display_mode() { return ecran_annonce().mode; }
+void display_size(int* w, int* h) {
+    *w = (int)ecran_annonce().w;
+    *h = (int)ecran_annonce().h;
 }
 
 void vi_list_displays(CPUState* ctx) {   // DisplayInfo (0x60 o) : nom[0x40], bool limite, i64 nb calques, i64 l, i64 h
@@ -97,8 +124,8 @@ void vi_list_displays(CPUState* ctx) {   // DisplayInfo (0x60 o) : nom[0x40], bo
         memcpy(d, "Default", 8);
         d[0x40] = 1;
         *(int64_t*)(d + 0x48) = 1;
-        *(int64_t*)(d + 0x50) = kDisplayW[display_mode()];   // lu par le moteur : taille de l'écran
-        *(int64_t*)(d + 0x58) = kDisplayH[display_mode()];
+        *(int64_t*)(d + 0x50) = ecran_annonce().w;   // lu par le moteur : taille de l'écran (et de son rendu)
+        *(int64_t*)(d + 0x58) = ecran_annonce().h;
     }
     R(ctx, 1);
 }
@@ -536,7 +563,11 @@ NVN(nvnWindowInitialize) {   // (window, builder)
     w.active = (int32_t)b.tex.size();
     if (!b.tex.empty()) {
         Tex& t = g_tex[b.tex[0]];
-        gfx_open_window(t.b.w > 1 ? t.b.w : 1280, t.b.h > 1 ? t.b.h : 720);
+        // fenêtre au format de l'écran annoncé (plus large que les tampons 16:9 en ultra-large)
+        int dw = 0, dh = 0;
+        display_size(&dw, &dh);
+        if (dw > 0 && dh > 0 && (int64_t)dw * 9 != (int64_t)dh * 16) gfx_open_window(dw, dh);
+        else gfx_open_window(t.b.w > 1 ? t.b.w : 1280, t.b.h > 1 ? t.b.h : 720);
         HLOG("nvn", "nvnWindowInitialize: %zu textures %dx%d (format %u)", b.tex.size(), t.b.w, t.b.h, t.b.format);
     }
     R(ctx, 1);
