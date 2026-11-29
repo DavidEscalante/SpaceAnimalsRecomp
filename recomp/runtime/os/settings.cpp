@@ -394,6 +394,10 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         if (parse_int(v, &n) && n >= 0 && n <= 100) g_settings.vibration = (int)n;
         else if (parse_bool(v, &b)) g_settings.vibration = b ? 100 : 0;
         else HLOG("cfg", "%s: vibration = '%s' invalid (0 to 100): ignored", src, v.c_str());
+    } else if (k == "volume") {
+        long n;
+        if (parse_int(v, &n) && n >= 0 && n <= 100) g_settings.volume = (int)n;
+        else HLOG("cfg", "%s: volume = '%s' invalid (0 to 100): ignored", src, v.c_str());
     } else if (k == "cutscene_bars") {
         bool b;
         if (parse_bool(v, &b)) g_settings.cutscene_bars = b;

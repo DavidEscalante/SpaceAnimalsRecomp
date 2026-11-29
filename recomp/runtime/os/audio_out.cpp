@@ -28,6 +28,7 @@
 
 #include "audio_out.h"
 #include "hos.h"
+#include "settings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -236,7 +237,6 @@ void render_thread() {
 #else
 // ---------------------------------------------------------------- Linux : SDL3
 Wav g_wav;
-float g_vol = 1.0f;
 std::vector<float> g_tampon;
 
 void SDLCALL remplir(void*, SDL_AudioStream* s, int manque, int) {
@@ -247,14 +247,15 @@ void SDLCALL remplir(void*, SDL_AudioStream* s, int manque, int) {
     float* out = g_tampon.data();
     g_mix(out, n);
     g_wav.write(out, n);
-    if (g_vol != 1.0f)
-        for (uint32_t i = 0; i < 2 * n; i++) out[i] *= g_vol;
+    // relu à chaque rappel, comme sous Windows : le menu en jeu (F1) le change pendant la partie. Il n'était lu qu'à
+    // l'ouverture (RECOMP_VOLUME), et le curseur du menu restait sans effet sous macOS et Linux (2026-11-29)
+    const float vol = (float)volume() / 100.0f;
+    if (vol != 1.0f)
+        for (uint32_t i = 0; i < 2 * n; i++) out[i] *= vol;
     SDL_PutAudioStreamData(s, out, (int)(n * 8));
 }
 
 void ouvrir_sdl() {
-    static const char* vol_env = getenv("RECOMP_VOLUME");
-    g_vol = vol_env ? std::clamp(atoi(vol_env), 0, 100) / 100.0f : 1.0f;
     if (const char* p = getenv("RECOMP_AUDIO_WAV")) g_wav.open(p);
     for (int essai = 0;; essai++) {
         if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -298,9 +299,9 @@ bool active() { return g_active.load(std::memory_order_relaxed); }
 
 namespace {
 std::atomic<int>& volume_regle() {
-    static std::atomic<int> v{[] {
+    static std::atomic<int> v{[] {   // RECOMP_VOLUME (launcher), sinon recomp.ini (volume)
         const char* e = getenv("RECOMP_VOLUME");
-        return e ? std::clamp(atoi(e), 0, 100) : 100;
+        return e ? std::clamp(atoi(e), 0, 100) : std::clamp(settings().volume, 0, 100);
     }()};
     return v;
 }

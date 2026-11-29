@@ -341,6 +341,7 @@ void vers(const Choix& c, Settings& s) {
     s.menu_size = c.taille + 1;
     s.frame_pacing = c.cadence != 0;
     s.volumetric_fog = c.brouillard != 0;
+    s.volume = c.volume;
     s.mouse_speed = c.souris_vitesse;
 }
 
@@ -526,6 +527,8 @@ void enregistrer() {
     if (g_volume_change) {
         g_volume_change = false;
         g_volume_garde = settings_volume_enregistrer(g_c.volume);
+        // sans launcher (macOS, jeu lancé directement) : gardé dans recomp.ini (clé volume)
+        if (!g_volume_garde) g_cles.insert("volume"), g_volume_garde = true;
     }
     if (g_cles.empty()) return;
     Settings s = settings();

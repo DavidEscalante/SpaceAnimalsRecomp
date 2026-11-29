@@ -32,6 +32,9 @@ struct Settings {
     // bande_cinematique : les deux rectangles d'interface pleine largeur collés au bord haut et bas, et leur masque de
     // profondeur, ne sont pas dessinés ; la scène est rendue sur toute la hauteur, elle apparaît dessous).
     bool cutscene_bars = true;
+    // Volume du jeu (0 à 100) gardé dans recomp.ini quand aucun launcher ne le tient (macOS, ou jeu lancé directement) ;
+    // RECOMP_VOLUME (donné par le launcher) passe devant. Le menu en jeu (F1) l'y écrit.
+    int volume = 100;
     // Échelle du rendu 3D en % de la résolution de sortie (67 à 100) : le moteur rend plus petit, fait son
     // anticrénelage temporel à cette taille, puis agrandit l'image (upsample.frag, bilinéaire). native_resolution =
     // false (ancien « Comme la console », scène 3D noire jusqu'au 2026-11-12 : à 50 %, réseaux DLSS et NDSR de la
