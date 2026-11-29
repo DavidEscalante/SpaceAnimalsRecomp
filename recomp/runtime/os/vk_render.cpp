@@ -1013,6 +1013,21 @@ bool carte_prevue(std::string* nom, uint32_t* fabricant) {
     if (detruire) detruire(inst, nullptr);
     return ok;
 }
+#ifdef __APPLE__
+// macOS : messages de MoltenVK (avertissements, erreurs, et les rapports « [recomp] » du MoltenVK du jeu : soumission
+// lente, travail GPU long, pipeline interne compilé pendant l'encodage) dans recomp_run.log, au lieu de stderr que
+// l'app ne garde pas. Limité à 400 messages par partie.
+VKAPI_ATTR VkBool32 VKAPI_CALL messages_moltenvk(VkDebugUtilsMessageSeverityFlagBitsEXT gravite, VkDebugUtilsMessageTypeFlagsEXT,
+                                                const VkDebugUtilsMessengerCallbackDataEXT* d, void*) {
+    static std::atomic<int> n{0};
+    const int k = n++;
+    if (k < 400 && d && d->pMessage)
+        HLOG("mvk", "%s%s", gravite >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "ERROR: " : "", d->pMessage);
+    else if (k == 400)
+        HLOG("mvk", "(further MoltenVK messages not logged)");
+    return VK_FALSE;
+}
+#endif
 
 // RECOMP_VB_VRAM : sommets et index en mémoire vidéo (définis avec le dessin)
 bool vbv_actif();
@@ -1057,8 +1072,36 @@ bool init(HWND hwnd) {
     ici.enabledExtensionCount = (uint32_t)iext.size();
     ici.ppEnabledExtensionNames = iext.data();
     portabilite_instance(ici, iext);
+#ifdef __APPLE__
+    bool messages = false;
+    {
+        uint32_t ni = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &ni, nullptr);
+        std::vector<VkExtensionProperties> dispo(ni);
+        vkEnumerateInstanceExtensionProperties(nullptr, &ni, dispo.data());
+        for (auto& e : dispo)
+            if (!strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) messages = true;
+        if (messages) {
+            iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            ici.enabledExtensionCount = (uint32_t)iext.size();
+            ici.ppEnabledExtensionNames = iext.data();
+        }
+    }
+#endif
     VKCHK(vkCreateInstance(&ici, nullptr, &g.inst));
     if (!load_instance_fns()) return false;
+#ifdef __APPLE__
+    if (messages)
+        if (auto creer = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g.inst, "vkCreateDebugUtilsMessengerEXT")) {
+            VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+            mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+            mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                             VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+            mi.pfnUserCallback = messages_moltenvk;
+            VkDebugUtilsMessengerEXT m = VK_NULL_HANDLE;
+            creer(g.inst, &mi, nullptr, &m);
+        }
+#endif
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(g.inst, &n, nullptr);
     std::vector<VkPhysicalDevice> pds(n);
@@ -2210,17 +2253,28 @@ void wait_serial(uint64_t val, const char* where) {
     wi.pSemaphores = &g.timeline;
     wi.pValues = &val;
     VkResult r;
-    bool hung = false;
-    while ((r = vkWaitSemaphores(g.dev, &wi, 1000000000ull)) == VK_TIMEOUT)
+    bool hung = false, bloque = false;
+    while ((r = vkWaitSemaphores(g.dev, &wi, 1000000000ull)) == VK_TIMEOUT) {
+        bloque = true;
         if (!g.hang_logged) {
             g.hang_logged = hung = true;
             HLOG("vk", "GPU not responding for 1 s (%s, frame %llu, last program '%s'); shaders in the batch (* = never completed before):%s",
                  where, (unsigned long long)g.cur_frame, g.last_label.c_str(), batch_desc().c_str());
             report_lost();   // marqueurs atteints pendant le blocage
         }
+    }
     if (hung) {
         HLOG("vk", "stuck wait ended: result %d", (int)r);
         report_lost();
+    }
+    // chaque attente d'au moins 1 s (pas seulement la première), avec sa durée : saccades en jeu (2026-11-29, fin de
+    // Fichina : une seule notée alors qu'il y en avait au moins deux)
+    if (bloque) {
+        const double s_att = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        static int nb = 0;
+        if (++nb <= 50)
+            HLOG("vk", "waited %.2f s for the GPU (%s, frame %llu, last program '%s')", s_att, where,
+                 (unsigned long long)g.cur_frame, g.last_label.c_str());
     }
     check_vk(r, where);
     if (r == VK_SUCCESS && !hung) {

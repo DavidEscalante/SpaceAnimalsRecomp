@@ -99,3 +99,82 @@ index 7d16b94..b84ecc3 100644
  void MVKUseResourceHelper::bindAndResetGraphics(id<MTLRenderCommandEncoder> encoder) {
  	// If a resource is used multiple times on different stages, it may appear in multiple lists.
  	// As long as the iteration order hits stages that combine multiple render stages after the stages it combines,
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandResourceFactory.mm b/MoltenVK/MoltenVK/Commands/MVKCommandResourceFactory.mm
+index 53e45b9..380f396 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandResourceFactory.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandResourceFactory.mm
+@@ -666,9 +666,15 @@
+ 
+ id<MTLRenderPipelineState> MVKCommandResourceFactory::newMTLRenderPipelineState(MTLRenderPipelineDescriptor* plDesc,
+ 																				MVKVulkanAPIDeviceObject* owner) {
++	const uint64_t recompT0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+ 	MVKRenderPipelineCompiler* plc = new MVKRenderPipelineCompiler(owner);
+ 	id<MTLRenderPipelineState> rps = plc->newMTLRenderPipelineState(plDesc);	// retained
+ 	plc->destroy();
++	// [SpaceAnimalsRecomp patch] internal pipelines (clears, blits) are compiled lazily while encoding
++	const double recompMs = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - recompT0) / 1e6;
++	if (recompMs >= 20.0)
++		owner->reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] internal Metal render pipeline (%s) compiled in %.0f ms while encoding",
++		                     plDesc.label ? plDesc.label.UTF8String : (plDesc.vertexFunction.name ? plDesc.vertexFunction.name.UTF8String : "?"), recompMs);
+     return rps;
+ }
+ 
+@@ -679,9 +685,13 @@
+ 	// management for some reason, so create a temporary pipeline descriptor to provide instead.
+ 	MTLComputePipelineDescriptor* plDesc = [MTLComputePipelineDescriptor new];		// temp retain
+ 	plDesc.computeFunction = mtlFunc;
++	const uint64_t recompT0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+ 	MVKComputePipelineCompiler* plc = new MVKComputePipelineCompiler(owner);
+ 	id<MTLComputePipelineState> cps = plc->newMTLComputePipelineState(plDesc);		// retained
+ 	plc->destroy();
++	const double recompMs = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - recompT0) / 1e6;
++	if (recompMs >= 20.0)
++		owner->reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] internal Metal compute pipeline (%s) compiled in %.0f ms while encoding", funcName, recompMs);
+ 	[plDesc release];																// temp release
+ 	[mtlFunc release];																// temp release
+     return cps;
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
+index dec4b45..bf896e8 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
+@@ -28,6 +28,13 @@
+ using namespace std;
+ 
+ 
++// [SpaceAnimalsRecomp patch] slow-submission reports (milliseconds); MVK_RECOMP_SLOW_MS overrides the threshold
++static double recompSlowMs() {
++	static const double ms = [] { const char* e = getenv("MVK_RECOMP_SLOW_MS"); return e ? atof(e) : 50.0; }();
++	return ms;
++}
++static double recompNowMs() { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
++
+ #pragma mark -
+ #pragma mark MVKQueueFamily
+ 
+@@ -546,7 +553,11 @@
+ 	_activeMTLCommandBuffer = nil;
+ 
+ 	uint64_t startTime = getPerformanceTimestamp();
++	MVKQueue* recompQueue = _queue;
+ 	[mtlCmdBuff addCompletedHandler: ^(id<MTLCommandBuffer> mtlCB) {
++		const double recompGpu = (mtlCB.GPUEndTime - mtlCB.GPUStartTime) * 1000.0;
++		if (recompGpu >= recompSlowMs())
++			recompQueue->reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] slow GPU work: one Metal command buffer ran %.0f ms on the GPU", recompGpu);
+ 		addPerformanceInterval(getPerformanceStats().queue.mtlCommandBufferExecution, startTime);
+ 		if (signalCompletion) { this->finish(); }	// Must be the last thing the completetion callback does.
+ 	}];
+@@ -665,10 +676,14 @@
+ template <size_t N>
+ void MVKQueueFullCommandBufferSubmission<N>::submitCommandBuffers() {
+ 	uint64_t startTime = getPerformanceTimestamp();
++	const double recompT0 = recompNowMs();
+ 
+ 	for (auto& cbInfo : _cmdBuffers) { cbInfo.commandBuffer->submit(this, &_encodingContext); }
+ 
+ 	addPerformanceInterval(getPerformanceStats().queue.submitCommandBuffers, startTime);
++	const double recompEnc = recompNowMs() - recompT0;
++	if (recompEnc >= recompSlowMs())
++		_queue->reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] slow submission: %zu command buffer(s) encoded into Metal in %.0f ms on the submit thread", _cmdBuffers.size(), recompEnc);
+ }
+ 
+ template <size_t N>
