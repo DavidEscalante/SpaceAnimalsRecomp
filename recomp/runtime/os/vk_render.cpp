@@ -1562,7 +1562,8 @@ bool find_pool(uint64_t addr, uint64_t size, VkBuffer* buf, uint64_t* off) {
 // démappe sa mémoire (UnmapPhysicalMemory) puis la remappe aux mêmes adresses pour de nouveaux pools : le GPU
 // lisait les nouveaux modèles à travers l'ancien import, donc dans les anciennes pages (modèles 3D faux dans
 // Météo, 2026-11-09). Les objets Vulkan sont détruits quand le GPU a fini le travail déjà enregistré.
-void end_render();
+void end_render_a(int ligne);
+#define end_render() end_render_a(__LINE__)   // ligne de l'appelant : RECOMP_PERF (passes rouvertes)
 void lie_raz();
 extern uint64_t g_lie_evt;   // cache des liaisons : événements qui font tomber une entrée (défini avec le cache)
 // Détruit des images (après la soumission qui peut encore les lire) et les retire de toutes les tables.
@@ -2861,8 +2862,10 @@ void barrier_all() {
     vkCmdPipelineBarrier2(g.cb, &di);
 }
 
-void end_render() {
+int g_fin_ligne = 0;   // RECOMP_PERF : ligne qui a fermé la dernière passe
+void end_render_a(int ligne) {
     if (g.in_render) {
+        g_fin_ligne = ligne;
         vkCmdEndRendering(g.cb);
         g.in_render = false;
         // barrière d'image sur chaque cible de la passe (GENERAL → GENERAL) : une simple barrière mémoire
@@ -4374,6 +4377,27 @@ VkImageView sample_view(Image& im, uint32_t type, const nvn::ViewInfo* nv = null
         auto cs = [](uint8_t s) { return s <= 5 ? (VkComponentSwizzle)(s + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; };
         const uint8_t* sw = nv && (nv->flags & 16) ? nv->swizzle : im.swz;
         vi.components = {cs(sw[0]), cs(sw[1]), cs(sw[2]), cs(sw[3])};
+#ifdef __APPLE__
+        {   // diagnostic : format à une composante vu avec des constantes (0/1) dans la permutation. Sur ce pilote AMD,
+            // Mario Kart 8 a vu (1,1,1,R) sur BC4/R8 échantillonné d'une couleur unie (2026-11-28) : relevé ici, une
+            // fois par format et permutation
+            const VkFormat f = im.fmt;
+            const bool une = f == VK_FORMAT_R8_UNORM || f == VK_FORMAT_R8_SNORM || f == VK_FORMAT_R16_UNORM ||
+                             f == VK_FORMAT_R16_SFLOAT || f == VK_FORMAT_R32_SFLOAT || f == VK_FORMAT_BC4_UNORM_BLOCK ||
+                             f == VK_FORMAT_BC4_SNORM_BLOCK;
+            bool constante = false;
+            for (int k = 0; k < 4; k++) constante |= sw[k] <= 1;
+            if (une && constante) {
+                static std::mutex mx;
+                static std::set<uint64_t> vus;
+                const uint64_t cle = (uint64_t)f << 32 | sw[0] | sw[1] << 8 | sw[2] << 16 | (uint32_t)sw[3] << 24;
+                std::lock_guard<std::mutex> lk(mx);
+                if (vus.insert(cle).second)
+                    HLOG("vk", "single-channel view with constants: format %d swizzle %u %u %u %u (0 zero, 1 one, 2 R)",
+                         (int)f, sw[0], sw[1], sw[2], sw[3]);
+            }
+        }
+#endif
     }
     VkImageView v = VK_NULL_HANDLE;
     vkCreateImageView(g.dev, &vi, nullptr, &v);
@@ -6106,6 +6130,8 @@ int precompile() {
 // RECOMP_PERF : temps CPU par étape de draw (µs cumulés)
 std::atomic<uint64_t> g_dt[6], g_dn{0};
 std::atomic<uint64_t> g_passes_perf{0};   // RECOMP_PERF : passes de rendu commencées
+std::atomic<uint64_t> g_passes_memes{0};  // RECOMP_PERF : dont rouvertes sur les mêmes cibles que la précédente
+uint64_t g_rt_prec[18] = {};
 struct DrawTimer {
     // Sans RECOMP_PERF : rien. Jusqu'au 2026-11-12, chaque dessin lisait sept fois l'horloge, mesure demandée ou non
     // (profil d'une mission : ≈ 5 % des relevés du fil du GPU, soit ≈ 0,5 ms par image à 2 700 dessins).
@@ -7637,6 +7663,21 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
         ri.pStencilAttachment = ds && has_stencil(ds->fmt) ? &da : nullptr;
         vkCmdBeginRendering(g.cb, &ri);
         g_passes_perf++;
+        if (!memcmp(rtkey, g_rt_prec, sizeof rtkey)) {
+            g_passes_memes++;
+            static const bool perf = getenv("RECOMP_PERF") != nullptr;
+            static std::map<int, uint64_t> par_ligne;
+            static uint64_t n = 0;
+            if (perf) {
+                par_ligne[g_fin_ligne]++;
+                if (++n % 20000 == 0) {
+                    std::string t;
+                    for (auto& [l, c] : par_ligne) t += " line " + std::to_string(l) + ": " + std::to_string(c) + ";";
+                    HLOG("perf", "passes reopened on the same targets, closed by:%s", t.c_str());
+                }
+            }
+        }
+        memcpy(g_rt_prec, rtkey, sizeof rtkey);
         g.in_render = true;
         g.att.clear();
         for (int i = 0; i < nrt; i++)
@@ -9411,8 +9452,8 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
                 HLOG("perf", "GPU time per frame: %.2f ms avg, %.2f ms max; %d of %d frames over %.2f ms",
                      g_ft.sum / g_ft.n, g_ft.mx, g_ft.slow, g_ft.n, frame_budget_ms());
             g_ft = FtAcc();
-            HLOG("perf", "draw: %.1f calls/frame, %.1f render passes/frame, ms/frame: prog %.3f textures %.3f pass %.3f pipeline %.3f descriptors %.3f end %.3f",
-                 g_dn.exchange(0) / 120.0, g_passes_perf.exchange(0) / 120.0, g_dt[0].exchange(0) / 120e6, g_dt[1].exchange(0) / 120e6, g_dt[2].exchange(0) / 120e6,
+            HLOG("perf", "draw: %.1f calls/frame, %.1f render passes/frame (%.1f reopened on the same targets), ms/frame: prog %.3f textures %.3f pass %.3f pipeline %.3f descriptors %.3f end %.3f",
+                 g_dn.exchange(0) / 120.0, g_passes_perf.exchange(0) / 120.0, g_passes_memes.exchange(0) / 120.0, g_dt[0].exchange(0) / 120e6, g_dt[1].exchange(0) / 120e6, g_dt[2].exchange(0) / 120e6,
                  g_dt[3].exchange(0) / 120e6, g_dt[4].exchange(0) / 120e6, g_dt[5].exchange(0) / 120e6);
             HLOG("perf", "bind cache: %.0f texture/sampler bindings avoided, %.0f done, %.0f whole stages skipped per frame",
                  g_lie_evites.exchange(0) / 120.0, g_lie_faits.exchange(0) / 120.0, g_lie_etages.exchange(0) / 120.0);

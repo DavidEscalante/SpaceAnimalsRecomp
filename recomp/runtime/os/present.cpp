@@ -664,6 +664,9 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
             set_borderless(g_win.load(), pe == 1);
         SDL_Event e;
         if (!SDL_WaitEventTimeout(&e, 50)) continue;
+        // au plus 64 événements par tour : une manette qui en envoie sans arrêt (capteurs d'une manette PS4, vu sur ce
+        // Mac avec Mario Kart 8, 2026-11-28) ne bloque plus la boucle (fenêtre, titre, plein écran)
+        int n_evenements = 0;
         do {
             SDL_Window* w = g_win.load();
             switch (e.type) {
@@ -708,7 +711,7 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
             case SDL_EVENT_WINDOW_MOUSE_LEAVE: g_souris_dedans = false; break;
             default: break;
             }
-        } while (SDL_PollEvent(&e));
+        } while (++n_evenements < 64 && SDL_PollEvent(&e));
     }
 }
 
