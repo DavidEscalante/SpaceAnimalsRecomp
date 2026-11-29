@@ -738,7 +738,23 @@ bool gfx_vk_extensions(std::vector<const char*>& ext) {
 
 bool gfx_vk_surface(void* instance, void*, uint64_t* surface) {
     VkSurfaceKHR s = 0;
+#ifdef __APPLE__
+    // macOS : la vue Metal de SDL (et sa CAMetalLayer) doit être créée sur le fil principal ; créée depuis le fil du
+    // rendu, la couche n'était pas celle de la fenêtre visible : présentations sans erreur, fenêtre noire (2026-11-28)
+    struct Appel {
+        VkInstance inst;
+        VkSurfaceKHR* s;
+        bool ok;
+    } a{(VkInstance)instance, &s, false};
+    if (!g_win.load()) return false;
+    SDL_RunOnMainThread([](void* p) {
+        auto* a = (Appel*)p;
+        a->ok = SDL_Vulkan_CreateSurface(g_win.load(), a->inst, nullptr, a->s);
+    }, &a, true);
+    if (!a.ok) return false;
+#else
     if (!g_win.load() || !SDL_Vulkan_CreateSurface(g_win.load(), (VkInstance)instance, nullptr, &s)) return false;
+#endif
     *surface = (uint64_t)s;
     return true;
 }

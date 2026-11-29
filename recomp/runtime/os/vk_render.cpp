@@ -35,6 +35,9 @@
 typedef void* HWND;
 inline HMODULE LoadLibraryW(const wchar_t*) {
 #ifdef __APPLE__
+    // MoltenVK : une compilation Metal dont le service plante n'aboutit jamais (attente sans fin) ; délai de 60 s, puis
+    // échec du pipeline (dessin ou calcul sauté) plutôt qu'un jeu figé
+    setenv("MVK_CONFIG_METAL_COMPILE_TIMEOUT", "60000000000", 0);
     // macOS : chargeur Vulkan (à côté de l'exécutable dans l'app, sinon Homebrew), sinon MoltenVK seul
     for (const char* n : {"@executable_path/../Frameworks/libvulkan.1.dylib", "@executable_path/libvulkan.1.dylib",
                           "libvulkan.1.dylib", "/usr/local/lib/libvulkan.1.dylib", "/opt/homebrew/lib/libvulkan.1.dylib",
@@ -5200,6 +5203,26 @@ VkPipeline create_fs_library(VkShaderModule m) {
     gp.pDynamicState = &dy;
     return make_library(gp, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT);
 }
+// Calculs qui lisent ou écrivent la mémoire du jeu par pointeur (ligne « glob » des métadonnées : buffer_reference,
+// adresses de tampon). macOS avec une carte AMD : le compilateur Metal d'AMD (libAMDIL902) plante sur ces chargements
+// par pointeur (getPtrRsrcId, 9 calculs sur 2308 shaders, 2026-11-28), et MoltenVK attend sans fin la compilation :
+// ces calculs ne sont ni compilés ni exécutés. RECOMP_GLOBAL_MEM=1 : les essayer quand même ; RECOMP_NO_GLOBAL_MEM :
+// les écarter partout (diagnostic).
+bool sans_memoire_globale() {
+    static const bool r = [] {
+        if (getenv("RECOMP_NO_GLOBAL_MEM")) return true;
+#ifdef __APPLE__
+        const char* e = getenv("RECOMP_GLOBAL_MEM");
+        if (g.props.vendorID == 0x1002 && !(e && *e == '1')) {
+            HLOG("vk", "compute shaders with global memory left off (the AMD Metal compiler crashes on them); "
+                       "RECOMP_GLOBAL_MEM=1 to try them");
+            return true;
+        }
+#endif
+        return false;
+    }();
+    return r;
+}
 VkPipeline create_compute_pipeline(VkShaderModule m) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
@@ -5424,6 +5447,7 @@ size_t warm_up(const std::function<void(size_t, size_t)>& avance) {
         } else if (sm->model == 4 && g.gpl) {
             if (!g.lib_fs.count((uint64_t)sm->mod)) jobs.push_back({sm, (uint64_t)sm->mod, VK_NULL_HANDLE});
         } else if (sm->model == 5) {
+            if (sm->glob && sans_memoire_globale()) continue;   // (voir sans_memoire_globale)
             if (!g.cpipelines.count((uint64_t)sm->mod)) jobs.push_back({sm, (uint64_t)sm->mod, VK_NULL_HANDLE});
         }
     }
@@ -8054,8 +8078,7 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
         skip("missing compute shader", prog.label);
         return;
     }
-    static const bool no_glob = getenv("RECOMP_NO_GLOBAL_MEM") != nullptr;   // diagnostic
-    if (cs->glob && no_glob) {
+    if (cs->glob && sans_memoire_globale()) {
         skip("compute with global memory disabled", prog.label);
         return;
     }
@@ -8988,8 +9011,9 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &ib;
     if (have) vkCmdPipelineBarrier2(g.cb, &di);
+    static const bool present_test = getenv("RECOMP_PRESENT_TEST") != nullptr;   // diagnostic : couleur fixe
     if (!have) {
-    } else if (src) {
+    } else if (src && !present_test) {
         VkImageBlit bl{};
         bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         // origine bas-gauche : l'image est rangée retournée en mémoire
@@ -9037,7 +9061,8 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
     }
     // Menu en jeu (menu.h, F1), compteur d'images : par-dessus l'image du jeu, à la taille de la fenêtre. L'image
     // d'écran est en TRANSFER_DST_OPTIMAL avant et après ; rien n'est enregistré quand rien ne se montre.
-    if (have) menu::vk::presenter(g.cb, idx, g.scext.width, g.scext.height);
+    static const bool sans_menu = getenv("RECOMP_NO_MENU_OVERLAY") != nullptr;   // diagnostic
+    if (have && !sans_menu) menu::vk::presenter(g.cb, idx, g.scext.width, g.scext.height);
     ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     ib.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     ib.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
