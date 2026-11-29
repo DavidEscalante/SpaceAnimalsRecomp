@@ -3205,13 +3205,16 @@ void prof_end(int q, const std::string& label, const std::string& pass = "comput
 void prof_frame(uint64_t frame, double acquire_ms) {
     static const char* pe = getenv("RECOMP_GPU_PROFILE");
     static const bool autom = gpu_profile_auto();
-    static const long pf = pe && !autom ? atol(pe) : -1;
-    if (pf < 0 && !autom) return;
+    // RECOMP_GPU_PROFILE=slow : chaque image est mesurée (attente des résultats), seules celles dont les mesures
+    // couvrent plus de 30 ms sont écrites (saccades des transitions : copies, effacements et dessins de l'image même)
+    static const bool lente = pe && !strcmp(pe, "slow");
+    static const long pf = pe && !autom && !lente ? atol(pe) : -1;
+    if (pf < 0 && !autom && !lente) return;
     if (g.prof) {
         g.prof = false;
         std::vector<uint64_t> ts(g.qn, 0);
-        if (g.qn && vkGetQueryPoolResults(g.dev, g.qpool, 0, g.qn, ts.size() * 8, ts.data(), 8, VK_QUERY_RESULT_64_BIT) ==
-                        VK_SUCCESS) {
+        if (g.qn && vkGetQueryPoolResults(g.dev, g.qpool, 0, g.qn, ts.size() * 8, ts.data(), 8,
+                                          VK_QUERY_RESULT_64_BIT | (lente ? VK_QUERY_RESULT_WAIT_BIT : 0)) == VK_SUCCESS) {
             struct Acc {
                 double ms = 0;
                 int n = 0;
@@ -3243,6 +3246,28 @@ void prof_frame(uint64_t frame, double acquire_ms) {
                 return v;
             };
             const auto v = liste(acc), vp = liste(pass);
+            const double span_ms = t1 > t0 ? (t1 - t0) * g.ts_period * 1e-6 : 0.0;
+            if (lente && span_ms < 30.0 && total < 30.0) goto rearmer;
+            if (lente) {   // plus grand trou du GPU entre deux mesures (ordre des débuts), et ses voisins
+                std::vector<size_t> ord;
+                for (size_t k = 0; k < g.qlabel.size() && 2 * k + 1 < ts.size(); k++)
+                    if (ts[2 * k] && ts[2 * k + 1] >= ts[2 * k]) ord.push_back(k);
+                std::sort(ord.begin(), ord.end(), [&](size_t a, size_t b) { return ts[2 * a] < ts[2 * b]; });
+                uint64_t fin = 0, trou = 0;
+                size_t avant = 0, apres = 0;
+                for (size_t i = 0; i < ord.size(); i++) {
+                    const size_t k = ord[i];
+                    if (i && ts[2 * k] > fin && ts[2 * k] - fin > trou) trou = ts[2 * k] - fin, apres = i;
+                    if (ts[2 * k + 1] > fin) fin = ts[2 * k + 1], avant = i;
+                    (void)avant;
+                }
+                if (apres > 0) {
+                    const size_t kb = ord[apres - 1], ka = ord[apres];
+                    HLOG("gpuprof", "  largest GPU gap %.2f ms, after item %zu '%s' (%s), before item %zu '%s' (%s)",
+                         trou * g.ts_period * 1e-6, kb, g.qlabel[kb].c_str(), kb < g.qpass.size() ? g.qpass[kb].c_str() : "?",
+                         ka, g.qlabel[ka].c_str(), ka < g.qpass.size() ? g.qpass[ka].c_str() : "?");
+                }
+            }
             // span : du premier dessin au dernier ; l'écart avec le total = copies, effacements, barrières, attentes
             HLOG("gpuprof", "frame %llu%s: %zu draws / computes measured, %.2f ms GPU in total, span %.2f ms",
                  (unsigned long long)frame, g.prof_why.c_str(), g.qlabel.size(), total,
@@ -3255,7 +3280,8 @@ void prof_frame(uint64_t frame, double acquire_ms) {
                      vp[k].second.c_str());
         }
     }
-    bool arm = (long)frame + 1 == pf;
+rearmer:
+    bool arm = (long)frame + 1 == pf || lente;
     if (autom) {
         constexpr int MAXCAP = 100;
         static int ncap = 0;
@@ -4087,7 +4113,7 @@ bool upload_packaged(Image& im) {
     }
     }
     pas(2);
-    vkCmdCopyBufferToImage(g.cb, st.b, im.img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)regions.size(), regions.data());
+    { const int pq_ = prof_begin(); vkCmdCopyBufferToImage(g.cb, st.b, im.img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)regions.size(), regions.data()); prof_end(pq_, "texture upload " + std::to_string(im.w) + "x" + std::to_string(im.h) + "x" + std::to_string(im.layers) + " levels " + std::to_string(im.levels), "copy"); }
     barrier_all();
     g.staging.push_back(st);
     g.staging_bytes += st.taille;
@@ -4138,7 +4164,7 @@ void image_to_general(Image& im) {
                 HLOG("vk", "initial clear: %ux%u x%u layers, %u levels, target %u, nvn format %u, vk format %d (frame %llu)",
                      im.w, im.h, im.layers, im.levels, im.target, im.nvnfmt, (int)im.fmt, (unsigned long long)g.cur_frame);
         }
-        vkCmdClearColorImage(g.cb, im.img, VK_IMAGE_LAYOUT_GENERAL, &c, 1, &r);
+        { const int pq_ = prof_begin(); vkCmdClearColorImage(g.cb, im.img, VK_IMAGE_LAYOUT_GENERAL, &c, 1, &r); prof_end(pq_, "initial clear " + std::to_string(im.w) + "x" + std::to_string(im.h) + "x" + std::to_string(im.layers) + " levels " + std::to_string(im.levels), "copy"); }
         // Barrière après l'effacement : sans elle, rien n'ordonne cet effacement et le premier usage de l'image dans la
         // même soumission. Le pilote AMD laissait l'effacement finir après le début d'un calcul qui écrivait l'image :
         // les premières cases écrites revenaient au gris neutre (table de couleurs 3D du jeu : 3 000 cases du coin des
@@ -7562,7 +7588,7 @@ void vbw_copier() {
     mem_noyau_liberer();
     g_vbw_dem.clear();
     if (lots.empty()) return;
-    for (auto& [bb, cps] : lots) vkCmdCopyBuffer(g.cb, bb.first, bb.second, (uint32_t)cps.size(), cps.data());
+    { const int pq_ = prof_begin(); for (auto& [bb, cps] : lots) vkCmdCopyBuffer(g.cb, bb.first, bb.second, (uint32_t)cps.size(), cps.data()); prof_end(pq_, "vertex/index copies to VRAM", "copy"); }
     barrier_all();   // copies finies avant les lectures de sommets et d'index qui suivent
 }
 
@@ -9024,7 +9050,7 @@ void pool_audit(uint64_t frame) {
                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &r.b, &r.m))
             continue;
         barrier_all();
-        vkCmdCopyBuffer(g.cb, pb.buf, r.b, (uint32_t)cps.size(), cps.data());
+        { const int pq_ = prof_begin(); vkCmdCopyBuffer(g.cb, pb.buf, r.b, (uint32_t)cps.size(), cps.data()); prof_end(pq_, "pool readback copies", "copy"); }
         barrier_all();
         r.raw_addr = pb.base;
         r.audit_frame = frame;
@@ -9133,7 +9159,7 @@ void copy_buffer_to_texture(uint64_t src, uint64_t texkey, uint32_t level, uint3
             vkUnmapMemory(g.dev, sm);
             c.bufferOffset = 0;
             barrier_all();
-            vkCmdCopyBufferToImage(g.cb, sb, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+            { const int pq_ = prof_begin(); vkCmdCopyBufferToImage(g.cb, sb, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c); prof_end(pq_, "CopyBufferToTexture (staged)", "copy"); }
             barrier_all();
             g.staging.push_back({sb, sm});
             g.staging_bytes += size;
@@ -9144,7 +9170,7 @@ void copy_buffer_to_texture(uint64_t src, uint64_t texkey, uint32_t level, uint3
     if (o % 4 || o % im->bpu) return;
     c.bufferOffset = o;
     barrier_all();
-    vkCmdCopyBufferToImage(g.cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    { const int pq_ = prof_begin(); vkCmdCopyBufferToImage(g.cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c); prof_end(pq_, "CopyBufferToTexture", "copy"); }
     barrier_all();
 }
 
@@ -9216,7 +9242,7 @@ bool copy_buffer(uint64_t src, uint64_t dst, uint64_t size) {
         g.staging_bytes += size;
     }
     VkBufferCopy c{so, dof, size};
-    vkCmdCopyBuffer(g.cb, sb, db, 1, &c);
+    { const int pq_ = prof_begin(); vkCmdCopyBuffer(g.cb, sb, db, 1, &c); prof_end(pq_, "CopyBufferToBuffer", "copy"); }
     barrier_all();
     vbw_ecriture(dst, size);   // RECOMP_VB_VRAM : écrit par le GPU, sans faute
     static int nlog = 0;
@@ -9349,7 +9375,7 @@ void gpu_peek(uint64_t addr, uint64_t size, const char* path) {
         return;
     barrier_all();
     VkBufferCopy c{off, 0, size};
-    vkCmdCopyBuffer(g.cb, src, r.b, 1, &c);
+    { const int pq_ = prof_begin(); vkCmdCopyBuffer(g.cb, src, r.b, 1, &c); prof_end(pq_, "buffer readback copy", "copy"); }
     barrier_all();
     r.path = path;
     g_readbacks.push_back(r);

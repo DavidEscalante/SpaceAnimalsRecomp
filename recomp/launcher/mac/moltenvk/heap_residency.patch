@@ -1,5 +1,5 @@
 diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
-index 8c24deb..7bcb225 100644
+index 8c24deb..c0f7da0 100644
 --- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
 +++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
 @@ -17,6 +17,7 @@
@@ -10,7 +10,7 @@ index 8c24deb..7bcb225 100644
  #include "MVKFramebuffer.h"
  #include "MVKCommandPool.h"
  #include "MVKQueue.h"
-@@ -447,9 +448,16 @@
+@@ -447,9 +448,18 @@
  }
  
  void MVKCommandEncoder::encodeCommandsImpl(MVKCommand* command) {
@@ -23,7 +23,9 @@ index 8c24deb..7bcb225 100644
 +        const double recompMs = (recompNow - recompPrev) / 1e6;
 +        recompPrev = recompNow;
 +        if (recompMs >= 30.0)
-+            _cmdBuffer->reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] one command took %.0f ms to encode: %s", recompMs, typeid(*command).name());
++            _cmdBuffer->reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] one command took %.0f ms to encode: %s (Metal allocated %.2f GB of %.2f GB working set)",
++                                      recompMs, typeid(*command).name(), getMTLDevice().currentAllocatedSize / 1073741824.0,
++                                      getMTLDevice().recommendedMaxWorkingSetSize / 1073741824.0);
  
          if(_multiviewPassIndex > prevMVPassIdx) {
              // This means we're in a multiview render pass, and we moved on to the
@@ -316,6 +318,43 @@ index 9772757..879f34b 100644
  	Group* group = getGroup(object);
  	std::lock_guard<Lock> guard(group->lock);
  	auto it = group->entries.find(object);
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
+index ef8ca60..7c16485 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
+@@ -17,6 +17,8 @@
+  */
+ 
+ #include "MVKImage.h"
++#include <unordered_set>
++#include <mutex>
+ #include "MVKQueue.h"
+ #include "MVKSwapchain.h"
+ #include "MVKSurface.h"
+@@ -1615,8 +1617,23 @@ static void signalAndUntrack(const MVKSwapchainSignaler& signaler) {
+ 			uint32_t attemptCnt = _swapchain->getImageCount();	// Attempt a resonable number of times
+ 			for (uint32_t attemptIdx = 0; !_mtlDrawable && attemptIdx < attemptCnt; attemptIdx++) {
+ 				uint64_t startTime = getPerformanceTimestamp();
++				const uint64_t recompT0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+ 				_mtlDrawable = [_swapchain->getCAMetalLayer().nextDrawable retain];	// retained
+ 				addPerformanceInterval(getPerformanceStats().queue.retrieveCAMetalDrawable, startTime);
++				// [SpaceAnimalsRecomp patch] report drawables backed by an IOSurface never seen before (hitch hunting)
++				if (_mtlDrawable) {
++					static std::mutex recompMx;
++					static std::unordered_set<const void*> recompSeen;
++					const void* surf = (__bridge const void*)_mtlDrawable.texture.iosurface;
++					bool fresh;
++					{ std::lock_guard<std::mutex> lk(recompMx); fresh = recompSeen.insert(surf).second; }
++					const double ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - recompT0) / 1e6;
++					if (fresh && recompSeen.size() > 3)
++						reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] new window drawable surface #%zu (%lux%lu, nextDrawable %.1f ms)",
++						              recompSeen.size(), (unsigned long)_mtlDrawable.texture.width, (unsigned long)_mtlDrawable.texture.height, ms);
++					else if (ms >= 20.0)
++						reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] nextDrawable took %.0f ms", ms);
++				}
+ 				hasInvalidFormat = _mtlDrawable && !_mtlDrawable.texture.pixelFormat;
+ 				if (hasInvalidFormat) { releaseMetalDrawable(); }
+ 			}
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
 index dec4b45..bd4fa1a 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
