@@ -195,6 +195,13 @@ struct Romfs {
                         rf.size = host->size();
                         for (auto& kv : add) HLOG("fs", "engine variable: %s = %s", kv.first.c_str(), kv.second.c_str());
                     }
+                    // RECOMP_DUMP_CVARS=fichier : texte final (avec les ajouts) écrit dans ce fichier, pour lire les
+                    // valeurs d'origine du moteur
+                    if (const char* d = getenv("RECOMP_DUMP_CVARS"))
+                        if (FILE* f = fopen(d, "wb")) {
+                            fwrite(txt.data(), 1, txt.size(), f);
+                            fclose(f);
+                        }
                 }
             }
             if (rf.path.find('/') != std::string::npos)
