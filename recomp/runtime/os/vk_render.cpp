@@ -4132,6 +4132,12 @@ void image_to_general(Image& im) {
     if (!is_depth(im.fmt) && !is_compressed(im.fmt)) {   // contenu initial neutre (cibles, textures non packagées)
         VkClearColorValue c{{0.5f, 0.5f, 0.5f, 1.0f}};
         VkImageSubresourceRange r{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        if (getenv("RECOMP_CLEAR_LOG")) {   // diagnostic : images effacées à leur création (taille, couches, niveaux)
+            static int n = 0;
+            if (n++ < 400)
+                HLOG("vk", "initial clear: %ux%u x%u layers, %u levels, target %u, nvn format %u, vk format %d (frame %llu)",
+                     im.w, im.h, im.layers, im.levels, im.target, im.nvnfmt, (int)im.fmt, (unsigned long long)g.cur_frame);
+        }
         vkCmdClearColorImage(g.cb, im.img, VK_IMAGE_LAYOUT_GENERAL, &c, 1, &r);
         // Barrière après l'effacement : sans elle, rien n'ordonne cet effacement et le premier usage de l'image dans la
         // même soumission. Le pilote AMD laissait l'effacement finir après le début d'un calcul qui écrivait l'image :
@@ -9675,7 +9681,8 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
             else dh = (int)((int64_t)W * ch / cw);
         }
         const int dx = (W - dw) / 2, dy = (H - dh) / 2;
-        if (dw != W || dh != H) {
+        static const bool sans_noir = getenv("RECOMP_NO_PRESENT_CLEAR") != nullptr;   // essai
+        if ((dw != W || dh != H) && !sans_noir) {
             VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
             vkCmdClearColorImage(g.cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &ib.subresourceRange);
             VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
