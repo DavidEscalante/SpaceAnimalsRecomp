@@ -1,0 +1,101 @@
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
+index 25e6017..d2ee8b6 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
+@@ -158,6 +158,17 @@ struct MVKUseResourceHelper {
+ 	void addImmediate(id<MTLResource> resource, id<MTLCommandEncoder> enc, MVKResourceBinder::UseResource func, MVKResourceUsageStages stage, bool write);
+ 	void bindAndResetGraphics(id<MTLRenderCommandEncoder> encoder);
+ 	void bindAndResetCompute(id<MTLComputeCommandEncoder> encoder);
++	/**
++	 * [SpaceAnimalsRecomp patch] Read-only resources placed in an MTLHeap: make the whole heap resident once per
++	 * encoder (useHeap) instead of one useResource per resource. Returns false when the resource must take the normal
++	 * path (written by the GPU, render target, or not in a heap). Done immediately, so heap lifetime is not an issue.
++	 */
++	/** kind: 0 unknown, 1 texture, 2 buffer */
++	bool useViaHeap(id<MTLResource> resource, id<MTLCommandEncoder> enc, bool compute, MVKResourceUsageStages stage, bool write, int kind);
++	struct HeapUse { id<MTLHeap> heap; MVKResourceUsageStages stages; };
++	MVKSmallVector<HeapUse, 32> heaps;
++	size_t lastHeap = 0;
++	void resetHeaps() { heaps.clear(); lastHeap = 0; }
+ };
+ 
+ /**
+@@ -240,6 +251,7 @@ struct MVKMetalSharedCommandEncoderState {
+ 	void reset() {
+ 		_gpuAddressableResourceStages = MVKResourceUsageStages::None;
+ 		_useResource.used.clear();
++		_useResource.resetHeaps();
+ 	}
+ };
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
+index 7d16b94..b84ecc3 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
+@@ -522,7 +522,7 @@ static void executeBindOp(id<MTLCommandEncoder> encoder,
+ 				break;
+ 
+ 			case MVKDescriptorBindOperationCode::UseResource:
+-				if (resource)
++				if (resource && !mvkEncoder.getState().mtlShared()._useResource.useViaHeap(resource, encoder, binder.useResource == useResourceCompute, useResourceStage, target, 0))
+ 					mvkEncoder.getState().mtlShared()._useResource.add(resource, useResourceStage, target);
+ 				break;
+ 
+@@ -530,8 +530,11 @@ static void executeBindOp(id<MTLCommandEncoder> encoder,
+ 			case MVKDescriptorBindOperationCode::UseTextureWithLiveCheck:
+ 				if (resource) {
+ 					MVKLiveList& list = Op == MVKDescriptorBindOperationCode::UseBufferWithLiveCheck ? dev->getLiveResources().buffers : dev->getLiveResources().textures;
+-					if (auto live = list.isLive(resource))
+-						mvkEncoder.getState().mtlShared()._useResource.addImmediate(resource, encoder, binder.useResource, useResourceStage, target);
++					if (auto live = list.isLive(resource)) {
++						MVKUseResourceHelper& ur = mvkEncoder.getState().mtlShared()._useResource;
++						if (!ur.useViaHeap(resource, encoder, binder.useResource == useResourceCompute, useResourceStage, target, Op == MVKDescriptorBindOperationCode::UseTextureWithLiveCheck ? 1 : 2))
++							ur.addImmediate(resource, encoder, binder.useResource, useResourceStage, target);
++					}
+ 				}
+ 				break;
+ 		}
+@@ -899,6 +902,43 @@ static bool isCompatible(MVKUseResourceHelper::ResourceInfo current, MVKUseResou
+ 	}
+ }
+ 
++static bool heapPatchEnabled() {
++	static const bool on = [] { const char* e = getenv("MVK_RECOMP_USE_HEAP_RESIDENCY"); return !e || *e != '0'; }();
++	return on;
++}
++
++bool MVKUseResourceHelper::useViaHeap(id<MTLResource> resource, id<MTLCommandEncoder> enc, bool compute, MVKResourceUsageStages stage, bool write, int kind) {
++	if (write || !heapPatchEnabled()) return false;
++	id<MTLHeap> heap = resource.heap;
++	if (!heap) return false;
++	if (kind == 0) kind = [resource conformsToProtocol: @protocol(MTLTexture)] ? 1 : 2;
++	if (kind == 1) {
++		MTLTextureUsage u = static_cast<id<MTLTexture>>(resource).usage;
++		// GPU-written textures keep per-resource hazard tracking
++		if (u & (MTLTextureUsageRenderTarget | MTLTextureUsageShaderWrite)) return false;
++	}
++	HeapUse* hu = nullptr;
++	if (lastHeap < heaps.size() && heaps[lastHeap].heap == heap) {
++		hu = &heaps[lastHeap];
++	} else {
++		for (size_t i = 0; i < heaps.size(); i++)
++			if (heaps[i].heap == heap) { hu = &heaps[i]; lastHeap = i; break; }
++	}
++	if (hu && (hu->stages == stage || hu->stages == MVKResourceUsageStages::All || compute)) return true;
++	MVKResourceUsageStages st = hu ? MVKResourceUsageStages::All : stage;
++	if (compute) {
++		[static_cast<id<MTLComputeCommandEncoder>>(enc) useHeap: heap];
++	} else {
++		MTLRenderStages ms = st == MVKResourceUsageStages::Vertex ? MTLRenderStageVertex
++		                   : st == MVKResourceUsageStages::Fragment ? MTLRenderStageFragment
++		                   : (MTLRenderStageVertex | MTLRenderStageFragment);
++		[static_cast<id<MTLRenderCommandEncoder>>(enc) useHeap: heap stages: ms];
++	}
++	if (hu) hu->stages = st;
++	else { heaps.push_back({heap, st}); lastHeap = heaps.size() - 1; }
++	return true;
++}
++
+ void MVKUseResourceHelper::bindAndResetGraphics(id<MTLRenderCommandEncoder> encoder) {
+ 	// If a resource is used multiple times on different stages, it may appear in multiple lists.
+ 	// As long as the iteration order hits stages that combine multiple render stages after the stages it combines,

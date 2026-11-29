@@ -110,9 +110,10 @@ struct Settings {
     // variante portable (recomp_cvars, svc_fs.cpp). Son calcul (volumetric_fog_light.comp) prend 25 ms par image sur
     // le Steam Deck, 82 % du GPU dans la cinématique du prologue ; coupé, celle-ci passe de 13-22 à 55-60 img/s.
 #ifdef __APPLE__
-    // macOS : son calcul lit la mémoire du jeu par pointeur, que le compilateur Metal des cartes AMD ne sait pas
-    // compiler (voir sans_memoire_globale, vk_render.cpp) : coupé par défaut, sinon un voile gris (2026-11-28)
-    bool volumetric_fog = false;
+    // macOS : actif depuis que son calcul lit la mémoire du jeu par tampons (glsl.py, GLOB_TAMPONS, 2026-11-29) ;
+    // coupé, le jeu prend un brouillard de secours qui blanchit Meteo. Meteo à 110–120 img/s sur RX 6950 XT avec le
+    // MoltenVK du jeu (launcher/mac/moltenvk)
+    bool volumetric_fog = true;
 #else
     bool volumetric_fog = true;
 #endif

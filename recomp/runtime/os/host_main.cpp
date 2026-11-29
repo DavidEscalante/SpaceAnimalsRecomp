@@ -46,6 +46,11 @@
 #include <map>
 #include <string>
 #include <thread>
+#ifdef __APPLE__
+#include <cstdlib>
+#include <unistd.h>
+extern std::string g_moltenvk_note;   // (choisir_moltenvk)
+#endif
 
 namespace hos {
 
@@ -756,6 +761,9 @@ void journal_systeme() {
         else
             HLOG("main", "time reads: %.0f ns each (kernel clock source: %s)", ns, source);
     }
+#ifdef __APPLE__
+    if (!g_moltenvk_note.empty()) HLOG("main", "%s", g_moltenvk_note.c_str());
+#endif
 #else
     const char* nt = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
     std::string os = lire_registre(HKEY_LOCAL_MACHINE, nt, "ProductName");
@@ -828,7 +836,36 @@ bool version_du_jeu_a_jour() {
     return false;
 }
 
+#ifdef __APPLE__
+// MoltenVK du jeu (launcher/mac/moltenvk/build_moltenvk.sh) : moltenvk/MoltenVK_icd.json à côté de l'exécutable.
+// Corrigé pour les cartes AMD : les textures lues seulement, placées dans des tas Metal, sont rendues résidentes par
+// un useHeap par encodeur au lieu d'un useResource par texture (le fil de soumission de MoltenVK était saturé : Meteo
+// 37–66 → 77–109 images/s, 2026-11-29). Les tas sont imposés sur AMD (MVK_CONFIG_USE_MTLHEAP=2) seulement avec lui.
+// RECOMP_SYSTEM_MOLTENVK=1 : MoltenVK du système (VK_DRIVER_FILES tel quel).
+std::string g_moltenvk_note;
+static void choisir_moltenvk(const char* argv0) {
+    if (getenv("RECOMP_SYSTEM_MOLTENVK")) {
+        g_moltenvk_note = "MoltenVK: the system's (RECOMP_SYSTEM_MOLTENVK)";
+        return;
+    }
+    char chemin[4096];
+    if (!realpath(argv0, chemin)) return;
+    std::string d = chemin;
+    d = d.substr(0, d.find_last_of('/') + 1) + "moltenvk/MoltenVK_icd.json";
+    if (access(d.c_str(), R_OK) != 0) {
+        g_moltenvk_note = "MoltenVK: the system's (no moltenvk/ folder next to the game: launcher/mac/moltenvk/build_moltenvk.sh)";
+        return;
+    }
+    setenv("VK_DRIVER_FILES", d.c_str(), 1);
+    setenv("MVK_CONFIG_USE_MTLHEAP", "2", 0);
+    g_moltenvk_note = "MoltenVK: the game's own (" + d + "), textures in Metal heaps";
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef __APPLE__
+    choisir_moltenvk(argv[0]);
+#endif
 #ifndef _WIN32
     // Nombres toujours avec un point : sur un système non anglais (fr_FR…), SDL passe un moment la locale du processus
     // à celle du système (X11), et un printf("%f") écrivait alors « 1,0000 ». Variable posée avant le premier appel à
