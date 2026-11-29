@@ -38,6 +38,9 @@ inline HMODULE LoadLibraryW(const wchar_t*) {
     // MoltenVK : une compilation Metal dont le service plante n'aboutit jamais (attente sans fin) ; délai de 60 s, puis
     // échec du pipeline (dessin ou calcul sauté) plutôt qu'un jeu figé
     setenv("MVK_CONFIG_METAL_COMPILE_TIMEOUT", "60000000000", 0);
+    // Soumissions asynchrones : MoltenVK traduit les commandes Vulkan en commandes Metal sur son propre fil au lieu de
+    // celui du rendu (≈ 10 ms par image en jeu, 2026-11-28 : 13,5 → 3,4 ms sur le fil du rendu, 60 images/s tenues)
+    setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
     // macOS : chargeur Vulkan (à côté de l'exécutable dans l'app, sinon Homebrew), sinon MoltenVK seul
     for (const char* n : {"@executable_path/../Frameworks/libvulkan.1.dylib", "@executable_path/libvulkan.1.dylib",
                           "libvulkan.1.dylib", "/usr/local/lib/libvulkan.1.dylib", "/opt/homebrew/lib/libvulkan.1.dylib",
@@ -279,6 +282,10 @@ struct Vk {
     VkQueryPool ftpool = VK_NULL_HANDLE;
     VkCommandBuffer cb = VK_NULL_HANDLE;   // tampon de commandes de l'emplacement en cours (voir Slot)
     bool recording = false;
+    // macOS : jeu de textures (jeu 2) déjà lié dans l'enregistrement en cours, pour le dessin et pour le calcul.
+    // MoltenVK refait toute la résidence de ses milliers de textures chaque fois qu'il est relié : il ne l'est qu'une
+    // fois par enregistrement (vkBeginCommandBuffer remet ces drapeaux à faux).
+    bool texset_gfx = false, texset_calc = false;
     uint64_t host_align = 4096;
     uint64_t ubo_align = 256, ubo_max = 65536;   // minUniformBufferOffsetAlignment, maxUniformBufferRange (≤ 64 Ko)
     bool depth_clip_control = false;
@@ -2590,8 +2597,6 @@ void tex_write(uint32_t binding, uint32_t element, VkDescriptorType type, const 
     static const bool groupe = getenv("RECOMP_TEX_WRITE_BATCH") != nullptr;
     g.tex_writes++;
     g.tex_pending.push_back({binding, element, type, ii});
-    if (OMBRES_A_PART && binding < 7 && type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)   // copie (lectures avec comparaison)
-        g.tex_pending.push_back({16 + binding, element, type, ii});
     if (!groupe) flush_tex_writes();
 }
 
@@ -2799,6 +2804,7 @@ void begin_frame() {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(g.cb, &bi);
+    g.texset_gfx = g.texset_calc = false;
     g.dyn = Vk::Dyn{};    // état dynamique indéfini au début d'un tampon de commandes
     g.recording = true;   // compteurs de dessins : remis à zéro à la présentation (plusieurs vidages par image)
     g.cb_draws = 0;
@@ -4504,6 +4510,10 @@ Image* bind_tex_id(uint32_t tid, uint64_t texpool, const std::vector<std::string
                         }
                         w = key;
                         tex_write(k, tid, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, {VK_NULL_HANDLE, v, VK_IMAGE_LAYOUT_GENERAL});
+                        // macOS : copie pour les lectures avec comparaison (voir OMBRES_A_PART), images de profondeur
+                        // seulement (Metal ne compare que sur elles) : chaque case remplie coûte à chaque passe
+                        if (OMBRES_A_PART && is_depth(im->fmt))
+                            tex_write(16 + k, tid, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, {VK_NULL_HANDLE, v, VK_IMAGE_LAYOUT_GENERAL});
                     }
         }
         return im;
@@ -6095,6 +6105,7 @@ int precompile() {
 
 // RECOMP_PERF : temps CPU par étape de draw (µs cumulés)
 std::atomic<uint64_t> g_dt[6], g_dn{0};
+std::atomic<uint64_t> g_passes_perf{0};   // RECOMP_PERF : passes de rendu commencées
 struct DrawTimer {
     // Sans RECOMP_PERF : rien. Jusqu'au 2026-11-12, chaque dessin lisait sept fois l'horloge, mesure demandée ou non
     // (profil d'une mission : ≈ 5 % des relevés du fil du GPU, soit ≈ 0,5 ms par image à 2 700 dessins).
@@ -7625,6 +7636,7 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
         ri.pDepthAttachment = ds ? &da : nullptr;
         ri.pStencilAttachment = ds && has_stencil(ds->fmt) ? &da : nullptr;
         vkCmdBeginRendering(g.cb, &ri);
+        g_passes_perf++;
         g.in_render = true;
         g.att.clear();
         for (int i = 0; i < nrt; i++)
@@ -8074,7 +8086,13 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     g.banques_repris += (repris[0] ? 1 : 0) + (repris[1] ? 1 : 0);
     g.banques_faits += (repris[0] ? 0 : 1) + (repris[1] ? 0 : 1);
     VkDescriptorSet all[3] = {sets[0], sets[1], g.texset};
+#ifdef __APPLE__
+    // macOS : jeux 0 et 1 (banques) à chaque dessin, jeu 2 (textures) une fois par enregistrement (voir texset_gfx)
+    vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, g.texset_gfx ? 2 : 3, all, 0, nullptr);
+    g.texset_gfx = true;
+#else
     vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 3, all, 0, nullptr);
+#endif
     dtm.mark();   // 4 : descripteurs
     // ---- tampons de sommets (chaque flux une fois par dessin : plusieurs attributs lisent souvent le même)
     // RECOMP_VB_VRAM : sommets lus par ce dessin (bornes des index, ou first + count), base_vertex compris
@@ -8469,7 +8487,11 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
     vkCmdBindPipeline(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     note_shader(cs);
     vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 0, 1, &set, 0, nullptr);
-    vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 2, 1, &g.texset, 0, nullptr);
+#ifdef __APPLE__
+    if (!g.texset_calc)   // (voir texset_gfx)
+#endif
+        vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 2, 1, &g.texset, 0, nullptr);
+    g.texset_calc = true;
     std::string mk;
     if (g.checkpoints) {
         char b[256];
@@ -9389,8 +9411,8 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
                 HLOG("perf", "GPU time per frame: %.2f ms avg, %.2f ms max; %d of %d frames over %.2f ms",
                      g_ft.sum / g_ft.n, g_ft.mx, g_ft.slow, g_ft.n, frame_budget_ms());
             g_ft = FtAcc();
-            HLOG("perf", "draw: %.1f calls/frame, ms/frame: prog %.3f textures %.3f pass %.3f pipeline %.3f descriptors %.3f end %.3f",
-                 g_dn.exchange(0) / 120.0, g_dt[0].exchange(0) / 120e6, g_dt[1].exchange(0) / 120e6, g_dt[2].exchange(0) / 120e6,
+            HLOG("perf", "draw: %.1f calls/frame, %.1f render passes/frame, ms/frame: prog %.3f textures %.3f pass %.3f pipeline %.3f descriptors %.3f end %.3f",
+                 g_dn.exchange(0) / 120.0, g_passes_perf.exchange(0) / 120.0, g_dt[0].exchange(0) / 120e6, g_dt[1].exchange(0) / 120e6, g_dt[2].exchange(0) / 120e6,
                  g_dt[3].exchange(0) / 120e6, g_dt[4].exchange(0) / 120e6, g_dt[5].exchange(0) / 120e6);
             HLOG("perf", "bind cache: %.0f texture/sampler bindings avoided, %.0f done, %.0f whole stages skipped per frame",
                  g_lie_evites.exchange(0) / 120.0, g_lie_faits.exchange(0) / 120.0, g_lie_etages.exchange(0) / 120.0);
