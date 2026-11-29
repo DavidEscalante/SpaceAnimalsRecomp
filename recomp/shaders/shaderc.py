@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 
 import nvshader  # noqa: E402
 import glsl      # noqa: E402
+import spirv_ombres  # noqa: E402   (macOS : tableaux des ombres marqués « profondeur »)
 
 # glslang : RECOMP_GLSLANG, sinon celui du PATH (outils/ fournis par le launcher), sinon MSYS2
 GLSLANG = (os.environ.get("RECOMP_GLSLANG") or shutil.which("glslangValidator")
@@ -44,6 +45,11 @@ def work(args):
         msg = (r.stdout + r.stderr).strip().splitlines()
         err = next((l for l in msg if "ERROR" in l), msg[-1] if msg else "?")
         return st, "glslang", err[:300]
+    if glsl.OMBRES_A_PART:
+        try:
+            spirv_ombres.marquer_fichier(spv)
+        except Exception as e:  # noqa: BLE001
+            return st, "spirv_ombres", str(e)[:300]
     open(base + ".meta", "w", encoding="utf-8", newline="\n").write(glsl.metadata(em))
     return st, "ok", "; ".join(sorted(set(em.warn)))[:200]
 

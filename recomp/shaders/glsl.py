@@ -14,6 +14,7 @@ Principes :
 
 Contrat de liaisons avec le runtime : voir README (Phase 4).
 """
+import sys
 import os
 import re
 import struct
@@ -23,6 +24,16 @@ from sass import Reg, Imm, CBuf, Pred, RZ, URZ, PT, decode
 # numérotation des étages de NVN (NVNshaderStage) : liaisons nvnCommandBufferBind*(étage, …)
 STAGE_IDX = {"vert": 0, "frag": 1, "geom": 2, "tesc": 3, "tese": 4, "comp": 5}
 # jeu de descripteurs des banques de constantes : sommets 0, fragments 1, calcul 0 ; textures : 2
+# macOS (MoltenVK) : Metal ne compare la profondeur (sample_compare) que sur un type depth2d…, et une texture du
+# tableau sans liaison sert aux lectures ordinaires comme aux comparaisons (ombres) : SPIRV-Cross la déclare texture2d
+# et la compilation échoue (matériaux des personnages, 2026-11-28). Sur Mac, les lectures avec comparaison passent par
+# des tableaux à part (liaisons 16 + dimension), que vk_render.cpp remplit des mêmes vues : déclarés depth2d par
+# SPIRV-Cross. Windows et Linux : inchangé.
+OMBRES_A_PART = sys.platform == "darwin"
+# Dernier identifiant de texture des tableaux sans liaison (TEX_MAX - 1 dans vk_render.cpp). macOS : tableaux à la
+# taille du pool de textures du jeu (8 448 descripteurs) : MoltenVK parcourt chaque case des tableaux d'un shader à
+# chaque passe de rendu, c'était l'essentiel du temps d'une image (2026-11-28).
+TEX_ID_MAX = 8447 if sys.platform == "darwin" else 16383
 STAGE_SET = {"vert": 0, "frag": 1, "geom": 0, "tesc": 0, "tese": 0, "comp": 0}
 TEX_SET = 2
 
@@ -849,7 +860,7 @@ class Emitter:
                  "cubearray": "CubeArray"}[ty]
             self.uses.add("tex_" + ty)
             lod = self.u(i.srcs[0])
-            t = f"T{T.upper()}[nonuniformEXT(min({h} & 0xfffffu, 16383u))]"
+            t = f"T{T.upper()}[nonuniformEXT(min({h} & 0xfffffu, {TEX_ID_MAX}u))]"
             sz = f"textureSize({t}, int({lod}))"
             n = {"1d": 1, "2d": 2, "cube": 2, "1darray": 2}.get(ty, 3)
             v = {1: f"uvec3(uint({sz}), 1u, 1u)", 2: f"uvec3(uvec2({sz}), 1u)", 3: f"uvec3({sz})"}[n]
@@ -902,7 +913,10 @@ class Emitter:
         # combinaison texture + échantillonneur marquée non uniforme : sans NonUniform sur le résultat
         # d'OpSampledImage, le pilote NVIDIA lit la poignée dans un seul fil, éventuellement inactif
         # (branche divergente) au registre quelconque → en-tête de texture invalide, faute de page GPU
-        tid, samp = self.tex_ids(m, ty, h)
+        ombre = bool(m.get("dc")) and OMBRES_A_PART
+        if ombre:
+            self.uses.add("texs_" + dim)
+        tid, samp = self.tex_ids(m, ty, h, "S" if ombre else "")
         sampler = f"nonuniformEXT(sampler{ty}{'Shadow' if m.get('dc') else ''}({tid}, {samp}))"
         gather_off = None
         if "off" in val:
@@ -1032,16 +1046,16 @@ class Emitter:
         e = f"floatBitsToUint(textureGrad(nonuniformEXT(sampler{ty}({tid}, {samp})), {vec(coords)}, {vec(dx)}, {vec(dy)}))"
         return self.tex_out(i, e)
 
-    def tex_ids(self, m, ty, h):
+    def tex_ids(self, m, ty, h, suffixe=""):
         """Texture et échantillonneur d'une lecture : poignée combinée h (texture | échantillonneur << 20)
         ou, forme 0xf60/0xf6c, paire de registres uniformes URn (texture) / URn+1 (échantillonneur)."""
         if "ur" in m:
             n = m["ur"]
             ut = "0u" if n >= 63 else f"UR{n}"
             us = "0u" if n + 1 >= 63 else f"UR{n + 1}"
-            return (f"T{ty.upper()}[nonuniformEXT(min({ut} & 0xfffffu, 16383u))]",
+            return (f"T{ty.upper()}{suffixe}[nonuniformEXT(min({ut} & 0xfffffu, {TEX_ID_MAX}u))]",
                     f"SMP[nonuniformEXT({us} & 0xfffu)]")
-        return (f"T{ty.upper()}[nonuniformEXT(min({h} & 0xfffffu, 16383u))]", f"SMP[nonuniformEXT({h} >> 20)]")
+        return (f"T{ty.upper()}{suffixe}[nonuniformEXT(min({h} & 0xfffffu, {TEX_ID_MAX}u))]", f"SMP[nonuniformEXT({h} >> 20)]")
 
     IMG_DIMS = {0: ("1D", 1, "int"), 2: ("1DArray", 2, "ivec2"), 3: ("2D", 2, "ivec2"),
                 4: ("2DArray", 3, "ivec3"), 5: ("3D", 3, "ivec3")}
@@ -1071,12 +1085,12 @@ class Emitter:
             if fn is None:
                 raise Unsupported(f"{i.name} op {m['op']}")
             self.uses.add("imgu_" + ty.lower())
-            img = f"IMGU{ty.upper()}[nonuniformEXT(min({h} & 0xfffffu, 16383u))]"
+            img = f"IMGU{ty.upper()}[nonuniformEXT(min({h} & 0xfffffu, {TEX_ID_MAX}u))]"
             expr = f"{fn}({img}, {coord}, {self.u(i.srcs[1])})"
             if i.dst is None or i.dst.zero:
                 return expr + ";"
             return self.setr(i.dst, expr)
-        img = f"IMG{ty.upper()}[nonuniformEXT(min({h} & 0xfffffu, 16383u))]"
+        img = f"IMG{ty.upper()}[nonuniformEXT(min({h} & 0xfffffu, {TEX_ID_MAX}u))]"
         mask = m["mask"]
         if i.name == "sust":
             rb = i.srcs[1]
@@ -1560,6 +1574,10 @@ class Emitter:
         used_tex = [tex_types[u] for u in sorted(self.uses) if u in tex_types]
         for ty in used_tex:
             L.append(f"layout(set = {TEX_SET}, binding = {TB[ty]}) uniform texture{ty} T{ty.upper()}[];")
+        for u in sorted(self.uses):   # macOS : tableaux des lectures avec comparaison (voir OMBRES_A_PART)
+            if u.startswith("texs_"):
+                ty = tex_types["tex_" + u[5:]]
+                L.append(f"layout(set = {TEX_SET}, binding = {16 + TB[ty]}) uniform texture{ty} T{ty.upper()}S[];")
         # images de stockage (jeu 2, liaisons 10 + dim NAK : 10 1D, 12 1DArray, 13 2D, 14 2DArray, 15 3D)
         IB = {"1D": 10, "1DArray": 12, "2D": 13, "2DArray": 14, "3D": 15}
         for ty, bnd in IB.items():

@@ -319,6 +319,7 @@ NVN(nvnTextureViewSetDepthStencilMode) { auto& v = g_view[A(0)]; v.ds_mode = (ui
 NVN(nvnTexturePoolInitialize) {   // (pool, memoryPool, offset, numDescriptors)
     auto& p = g_texpool.create(A(0));
     p.mempool = A(1), p.offset = A(2), p.count = (uint32_t)A(3);
+    HLOG("nvn", "texture pool 0x%llx: %u descriptors", (unsigned long long)A(0), p.count);
     R(ctx, 1);
 }
 NVN(nvnTexturePoolFinalize) { g_texpool.erase(A(0)); }
@@ -341,6 +342,7 @@ NVN(nvnTexturePoolRegisterImage) {   // (pool, id, texture, view)
 NVN(nvnSamplerPoolInitialize) {   // (pool, memoryPool, offset, numDescriptors)
     auto& p = g_samppool.create(A(0));
     p.mempool = A(1), p.offset = A(2), p.count = (uint32_t)A(3);
+    HLOG("nvn", "sampler pool 0x%llx: %u descriptors", (unsigned long long)A(0), p.count);
     R(ctx, 1);
 }
 NVN(nvnSamplerPoolFinalize) { g_samppool.erase(A(0)); }

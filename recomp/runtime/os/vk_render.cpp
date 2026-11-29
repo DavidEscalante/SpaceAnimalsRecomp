@@ -241,6 +241,10 @@ struct ShaderMod {
     int c0[7] = {-1, -1, -1, 0, 0, 0, 0};
     uint32_t local[3] = {1, 1, 1};
     bool glob = false;                          // accès à la mémoire globale (ligne « glob » des métadonnées)
+    // macOS : shader de sommets gardé en SPIR-V, et ses variantes aux entrées entières (voir spirv_entrees_entieres),
+    // par masque des emplacements concernés
+    std::vector<char> spv;
+    std::map<uint32_t, VkShaderModule> variantes;
 };
 
 struct Vk {
@@ -434,7 +438,20 @@ struct Vk {
 Vk g;
 std::mutex g_vk_lk;
 
+#ifdef __APPLE__
+// macOS : taille du pool de textures du jeu (8 448) ; MoltenVK parcourt chaque case d'un tableau à chaque passe de
+// rendu (résidence des ressources, sans MTLResidencySet sur les cartes AMD), voir aussi TEX_ID_MAX dans glsl.py
+constexpr uint32_t TEX_MAX = 8448, SAMP_MAX = 4096;
+#else
 constexpr uint32_t TEX_MAX = 16384, SAMP_MAX = 4096;
+#endif
+// macOS : tableaux de textures des lectures avec comparaison (ombres), liaisons 16 + dimension, copies des liaisons
+// 0..6 (voir OMBRES_A_PART dans shaders/glsl.py : Metal veut un type depth2d pour sample_compare)
+#ifdef __APPLE__
+constexpr bool OMBRES_A_PART = true;
+#else
+constexpr bool OMBRES_A_PART = false;
+#endif
 
 #define VKCHK(x)                                                                    \
     do {                                                                            \
@@ -712,6 +729,16 @@ bool create_swapchain(HWND hwnd, VkSwapchainKHR old = VK_NULL_HANDLE) {
         vkGetPhysicalDeviceSurfacePresentModesKHR(g.pd, g.surf, &npm, pms.data());
         for (auto pm : pms)
             if (pm == VK_PRESENT_MODE_MAILBOX_KHR && !getenv("RECOMP_HOST_FIFO")) ci.presentMode = pm;
+#ifdef __APPLE__
+        // macOS (MoltenVK) : pas de MAILBOX ; en FIFO, l'acquisition d'une image attendait le balayage de l'écran
+        // jusqu'à 200 ms par image (2026-11-28, Hackintosh : écran annoncé à 0 Hz) pour 5,6 ms de travail du GPU.
+        // IMMEDIATE et trois images : la cadence reste celle de l'écran virtuel du jeu (frame pacing).
+        // RECOMP_HOST_FIFO=1 : synchronisation verticale de l'écran (si l'image se déchire).
+        if (ci.presentMode == VK_PRESENT_MODE_FIFO_KHR && !getenv("RECOMP_HOST_FIFO"))
+            for (auto pm : pms)
+                if (pm == VK_PRESENT_MODE_IMMEDIATE_KHR) ci.presentMode = pm;
+        ci.minImageCount = std::max(ci.minImageCount, std::min(3u, caps.maxImageCount ? caps.maxImageCount : 3u));
+#endif
     }
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = old;
@@ -770,6 +797,12 @@ bool create_layouts() {
     }
     t.push_back({8, VK_DESCRIPTOR_TYPE_SAMPLER, SAMP_MAX, VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     tf.push_back(VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT);
+    if (OMBRES_A_PART)
+        for (uint32_t i = 0; i < 7; i++) {
+            t.push_back({16 + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, TEX_MAX, VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT,
+                         nullptr});
+            tf.push_back(VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT);
+        }
     // images de stockage : 10 + dimension NAK (10 1D, 12 1DArray, 13 2D, 14 2DArray, 15 3D)
     for (uint32_t i : {10u, 12u, 13u, 14u, 15u}) {
         t.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, TEX_MAX, VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
@@ -790,7 +823,7 @@ bool create_layouts() {
     pi.pSetLayouts = sets;
     VKCHK(vkCreatePipelineLayout(g.dev, &pi, nullptr, &g.layout));
     // pools de descripteurs des banques : par emplacement de soumission (new_bank_pool), jeu de textures : unique
-    VkDescriptorPoolSize tps[3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 7 * TEX_MAX}, {VK_DESCRIPTOR_TYPE_SAMPLER, SAMP_MAX},
+    VkDescriptorPoolSize tps[3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, (OMBRES_A_PART ? 14 : 7) * TEX_MAX}, {VK_DESCRIPTOR_TYPE_SAMPLER, SAMP_MAX},
                                    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5 * TEX_MAX}};
     VkDescriptorPoolCreateInfo tci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     tci.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
@@ -2231,8 +2264,15 @@ void fill_dummy_descriptors() {   // dans un tampon de commandes en cours d'enre
                          dummy_view(i1, VK_IMAGE_VIEW_TYPE_1D_ARRAY, 1), dummy_view(i2, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 1),
                          dummy_view(ic, VK_IMAGE_VIEW_TYPE_CUBE_ARRAY, 6)};
     std::vector<VkDescriptorImageInfo> ii(TEX_MAX);
+#ifdef __APPLE__
+    // macOS : cases laissées vides (MoltenVK ne fait presque rien pour une case vide, alors qu'une case remplie lui
+    // coûte un contrôle et une entrée de table à chaque passe). RECOMP_PREFILL_TEX=1 : remplies comme ailleurs.
+    static const bool prefill = getenv("RECOMP_PREFILL_TEX") != nullptr;
+#else
+    static const bool prefill = true;
+#endif
     for (uint32_t k = 0; k < 7; k++) {
-        if (!sv[k]) continue;
+        if (!sv[k] || !prefill) continue;
         for (auto& x : ii) x = {VK_NULL_HANDLE, sv[k], VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet ws{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         ws.dstSet = g.texset;
@@ -2241,11 +2281,15 @@ void fill_dummy_descriptors() {   // dans un tampon de commandes en cours d'enre
         ws.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         ws.pImageInfo = ii.data();
         vkUpdateDescriptorSets(g.dev, 1, &ws, 0, nullptr);
+        if (OMBRES_A_PART) {   // copies pour les lectures avec comparaison (macOS)
+            ws.dstBinding = 16 + k;
+            vkUpdateDescriptorSets(g.dev, 1, &ws, 0, nullptr);
+        }
     }
     // stockage (10 1D, 12 1DArray, 13 2D, 14 2DArray, 15 3D)
     struct { uint32_t b; VkImageView v; } st[] = {{10, sv[0]}, {12, sv[4]}, {13, sv[1]}, {14, sv[5]}, {15, sv[2]}};
     for (auto& s : st) {
-        if (!s.v) continue;
+        if (!s.v || !prefill) continue;
         for (auto& x : ii) x = {VK_NULL_HANDLE, s.v, VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet ws{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         ws.dstSet = g.texset;
@@ -2546,6 +2590,8 @@ void tex_write(uint32_t binding, uint32_t element, VkDescriptorType type, const 
     static const bool groupe = getenv("RECOMP_TEX_WRITE_BATCH") != nullptr;
     g.tex_writes++;
     g.tex_pending.push_back({binding, element, type, ii});
+    if (OMBRES_A_PART && binding < 7 && type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)   // copie (lectures avec comparaison)
+        g.tex_pending.push_back({16 + binding, element, type, ii});
     if (!groupe) flush_tex_writes();
 }
 
@@ -4398,6 +4444,11 @@ void bind_handle(uint64_t handle, uint64_t texpool, uint64_t samppool, const std
     bind_samp_id((handle >> 20) & 0xfff, samppool);
 }
 Image* bind_tex_id(uint32_t tid, uint64_t texpool, const std::vector<std::string>& types, uint64_t handle) {
+    {   // RECOMP_TEX_ID_MAX : plus grands identifiants de texture vus (taille utile des tableaux sans liaison)
+        static const bool dire = getenv("RECOMP_TEX_ID_MAX") != nullptr;
+        static uint32_t vu = 0;
+        if (dire && tid > vu && tid < 0x100000) vu = tid, HLOG("vk", "texture id max so far: %u", tid);
+    }
     nvn::TexDesc td;
     bool have_t = false;
     {
@@ -4460,6 +4511,11 @@ Image* bind_tex_id(uint32_t tid, uint64_t texpool, const std::vector<std::string
     return nullptr;
 }
 void bind_samp_id(uint32_t sid, uint64_t samppool) {
+    {
+        static const bool dire = getenv("RECOMP_TEX_ID_MAX") != nullptr;
+        static uint32_t vu = 0;
+        if (dire && sid > vu) vu = sid, HLOG("vk", "sampler id max so far: %u", sid);
+    }
     nvn::SamplerInfo si;
     bool have_s = false;
     {
@@ -4621,6 +4677,134 @@ bool shader_exclu(const std::string& hash);   // shaders_exclus.txt (plus bas, a
 // Retire d'un module SPIR-V ce qui tient à SPV_KHR_quad_control : la capacité QuadControlKHR (5087), la déclaration de
 // l'extension et les modes d'exécution QuadDerivativesKHR (5088) et RequireFullQuadsKHR (5089). Le module restant est
 // celui que glslang aurait produit sans ces marques : pour les cartes où l'extension n'est pas activée.
+// macOS : entrées de sommets entières. Le traducteur déclare chaque entrée vec4 et la relit bit à bit
+// (floatBitsToUint) : sur la console comme sous Vulkan sur PC, un format entier (R8G8B8A8_UINT, indices des os…) arrive
+// tel quel dans le registre. Metal convertit selon le type déclaré et MoltenVK refuse un format entier de 8 ou 16 bits
+// vers une entrée flottante (« Vertex attribute type mismatch ») : matériaux des personnages et des vaisseaux absents
+// (2026-11-28). La variante déclare uvec4 les entrées des emplacements `masque` : chargement en uint, et le
+// OpBitcast uint qui suit devient une copie. Rend false (code inchangé) sur toute forme inattendue.
+bool format_entier(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8_SINT:
+    case VK_FORMAT_R8G8B8_UINT: case VK_FORMAT_R8G8B8_SINT: case VK_FORMAT_B8G8R8_UINT: case VK_FORMAT_B8G8R8_SINT:
+    case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_B8G8R8A8_UINT: case VK_FORMAT_B8G8R8A8_SINT:
+    case VK_FORMAT_A8B8G8R8_UINT_PACK32: case VK_FORMAT_A8B8G8R8_SINT_PACK32: case VK_FORMAT_A2R10G10B10_UINT_PACK32:
+    case VK_FORMAT_A2R10G10B10_SINT_PACK32: case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_A2B10G10R10_SINT_PACK32:
+    case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16_SINT:
+    case VK_FORMAT_R16G16B16_UINT: case VK_FORMAT_R16G16B16_SINT: case VK_FORMAT_R16G16B16A16_UINT:
+    case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R32G32_UINT:
+    case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R32G32B32_UINT: case VK_FORMAT_R32G32B32_SINT:
+    case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32G32B32A32_SINT:
+        return true;
+    default:
+        return false;
+    }
+}
+bool spirv_entrees_entieres(std::vector<char>& code, uint32_t masque) {
+    if (code.size() < 20 || code.size() % 4) return false;
+    std::vector<std::vector<uint32_t>> ins;
+    const uint32_t* w = (const uint32_t*)code.data();
+    const size_t n = code.size() / 4;
+    for (size_t i = 5; i < n;) {
+        const uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > n) return false;
+        ins.emplace_back(w + i, w + i + wc);
+        i += wc;
+    }
+    uint32_t borne = w[3];
+    auto op = [](const std::vector<uint32_t>& x) { return x[0] & 0xffff; };
+    auto faire = [](uint32_t o, std::initializer_list<uint32_t> a) {
+        std::vector<uint32_t> x{(uint32_t)((a.size() + 1) << 16) | o};
+        x.insert(x.end(), a);
+        return x;
+    };
+    enum { OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23, OpTypePointer = 32, OpVariable = 59, OpLoad = 61,
+           OpAccessChain = 65, OpInBoundsAccessChain = 66, OpDecorate = 71, OpCompositeExtract = 81, OpCopyObject = 83,
+           OpBitcast = 124, OpFunction = 54, Location = 30, Input = 1 };
+    std::map<uint32_t, uint32_t> emplacement;   // variable → Location
+    for (auto& x : ins)
+        if (op(x) == OpDecorate && x.size() >= 4 && x[2] == Location) emplacement[x[1]] = x[3];
+    // types existants : uint, uvec4, pointeurs d'entrée sur uint et uvec4 ; float et vec4 pour reconnaître les anciens
+    uint32_t t_uint = 0, t_uvec4 = 0, p_uint = 0, p_uvec4 = 0, t_float = 0, t_vec4 = 0, p_float = 0, p_vec4 = 0;
+    for (auto& x : ins) {
+        if (op(x) == OpTypeInt && x.size() == 4 && x[2] == 32 && x[3] == 0) t_uint = x[1];
+        if (op(x) == OpTypeFloat && x.size() >= 3 && x[2] == 32) t_float = x[1];
+    }
+    for (auto& x : ins)
+        if (op(x) == OpTypeVector && x.size() == 4 && x[3] == 4) {
+            if (x[2] == t_uint) t_uvec4 = x[1];
+            if (x[2] == t_float) t_vec4 = x[1];
+        }
+    for (auto& x : ins)
+        if (op(x) == OpTypePointer && x.size() == 4 && x[2] == Input) {
+            if (t_uint && x[3] == t_uint) p_uint = x[1];
+            if (t_uvec4 && x[3] == t_uvec4) p_uvec4 = x[1];
+            if (x[3] == t_float) p_float = x[1];
+            if (x[3] == t_vec4) p_vec4 = x[1];
+        }
+    if (!t_float || !t_vec4) return false;
+    std::vector<std::vector<uint32_t>> nouveaux;
+    if (!t_uint) t_uint = borne++, nouveaux.push_back(faire(OpTypeInt, {t_uint, 32, 0}));
+    if (!t_uvec4) t_uvec4 = borne++, nouveaux.push_back(faire(OpTypeVector, {t_uvec4, t_uint, 4}));
+    if (!p_uint) p_uint = borne++, nouveaux.push_back(faire(OpTypePointer, {p_uint, Input, t_uint}));
+    if (!p_uvec4) p_uvec4 = borne++, nouveaux.push_back(faire(OpTypePointer, {p_uvec4, Input, t_uvec4}));
+    std::set<uint32_t> vars, pointeurs, valeurs;   // variables retypées, accès dans ces variables, valeurs chargées
+    std::vector<std::vector<uint32_t>> deplaces;
+    for (auto& x : ins)
+        if (op(x) == OpVariable && x.size() >= 4 && x[3] == Input && x[1] == p_vec4) {
+            auto it = emplacement.find(x[2]);
+            if (it != emplacement.end() && it->second < 32 && (masque >> it->second & 1)) {
+                x[1] = p_uvec4;
+                vars.insert(x[2]);
+            }
+        }
+    if (vars.empty()) return false;
+    for (auto& x : ins) {
+        const uint32_t o = op(x);
+        if ((o == OpAccessChain || o == OpInBoundsAccessChain) && x.size() >= 4 && vars.count(x[3])) {
+            if (x[1] != p_float) return false;
+            x[1] = p_uint;
+            pointeurs.insert(x[2]);
+        } else if (o == OpLoad && x.size() >= 4 && (pointeurs.count(x[3]) || vars.count(x[3]))) {
+            if (x[1] == t_float) x[1] = t_uint;
+            else if (x[1] == t_vec4) x[1] = t_uvec4;
+            else return false;
+            valeurs.insert(x[2]);
+        } else if (o == OpCompositeExtract && x.size() >= 4 && valeurs.count(x[3])) {
+            if (x[1] != t_float) return false;
+            x[1] = t_uint;
+            valeurs.insert(x[2]);
+        } else if (o == OpBitcast && x.size() == 4 && valeurs.count(x[3])) {
+            if (x[1] == t_uint) x[0] = (4u << 16) | OpCopyObject;   // uint → uint : simple copie
+            // (int : le bitcast uint → int reste valable)
+        } else {
+            // toute autre utilisation d'une valeur retypée : forme non prévue, variante abandonnée
+            for (size_t k = 1; k < x.size(); k++)
+                if (valeurs.count(x[k]) && o != OpBitcast) return false;
+        }
+    }
+    // nouveaux types et variables retypées avant la première fonction (les types existants peuvent suivre la variable)
+    std::vector<uint32_t> out(w, w + 5);
+    out[3] = borne;
+    bool poses = false;
+    for (auto& x : ins) {
+        if (op(x) == OpVariable && vars.count(x[2])) {
+            deplaces.push_back(x);
+            continue;
+        }
+        if (op(x) == OpFunction && !poses) {
+            for (auto& y : nouveaux) out.insert(out.end(), y.begin(), y.end());
+            for (auto& y : deplaces) out.insert(out.end(), y.begin(), y.end());
+            poses = true;
+        }
+        out.insert(out.end(), x.begin(), x.end());
+    }
+    if (!poses) return false;
+    code.resize(out.size() * 4);
+    memcpy(code.data(), out.data(), code.size());
+    return true;
+}
+
 void spirv_sans_quad_control(std::vector<char>& code) {
     if (code.size() < 20 || code.size() % 4) return;
     const uint32_t* w = (const uint32_t*)code.data();
@@ -4735,6 +4919,9 @@ ShaderMod* get_shader(const std::string& hash) {
         if (sans_nan) spirv_minmax_nan(code);
     }
     sm.model = spirv_model(code);
+#ifdef __APPLE__
+    if (sm.model == 0) sm.spv = code;   // variantes aux entrées entières (module_sommets)
+#endif
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     ci.codeSize = code.size();
     ci.pCode = (const uint32_t*)code.data();
@@ -7515,6 +7702,33 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
         stg[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         stg[0].module = vs->mod;
         stg[0].pName = "main";
+#ifdef __APPLE__
+        {   // entrées de formats entiers : variante du shader de sommets (voir spirv_entrees_entieres)
+            uint32_t masque = 0;
+            for (int loc : vs->vin) {
+                uint32_t a = loc < s.nattr ? s.attribs[loc] : 0;
+                if (loc < 32 && format_entier(vertex_format(a & 0x3ff))) masque |= 1u << loc;
+            }
+            if (masque && !vs->spv.empty()) {
+                ShaderMod* v = const_cast<ShaderMod*>(vs);
+                auto it = v->variantes.find(masque);
+                if (it == v->variantes.end()) {
+                    VkShaderModule m = VK_NULL_HANDLE;
+                    std::vector<char> code = v->spv;
+                    if (spirv_entrees_entieres(code, masque)) {
+                        VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+                        ci.codeSize = code.size();
+                        ci.pCode = (const uint32_t*)code.data();
+                        if (vkCreateShaderModule(g.dev, &ci, nullptr, &m) != VK_SUCCESS) m = VK_NULL_HANDLE;
+                    } else {
+                        HLOG("vk", "vertex shader %s: integer inputs (mask 0x%x) left as float", v->hash.c_str(), masque);
+                    }
+                    it = v->variantes.emplace(masque, m).first;
+                }
+                if (it->second) stg[0].module = it->second;
+            }
+        }
+#endif
         stg[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stg[1].module = fs ? fs->mod : VK_NULL_HANDLE;
         stg[1].pName = "main";
