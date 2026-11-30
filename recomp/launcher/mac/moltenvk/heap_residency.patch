@@ -319,7 +319,7 @@ index 9772757..879f34b 100644
  	std::lock_guard<Lock> guard(group->lock);
  	auto it = group->entries.find(object);
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
-index ef8ca60..f006f4c 100644
+index ef8ca60..d4b10fd 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
 @@ -17,6 +17,35 @@
@@ -379,7 +379,7 @@ index ef8ca60..f006f4c 100644
 +					if (fresh && recompSeen.size() > 3)
 +						reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] new window drawable surface #%zu (%lux%lu, nextDrawable %.1f ms)",
 +						              recompSeen.size(), (unsigned long)_mtlDrawable.texture.width, (unsigned long)_mtlDrawable.texture.height, ms);
-+					else if (ms >= 20.0)
++					else if (ms >= 50.0)
 +						reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] nextDrawable took %.0f ms", ms);
 +				}
  				hasInvalidFormat = _mtlDrawable && !_mtlDrawable.texture.pixelFormat;
