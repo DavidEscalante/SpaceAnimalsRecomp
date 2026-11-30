@@ -358,6 +358,33 @@ void nvn_execute(const std::vector<Op>& ops) {
             break;
         }
         case OpType::DrawElements: case OpType::DrawElementsInstanced: {
+            {   // RECOMP_UBO_DUMP=image:texte : tous les tampons uniformes (6 étages) du premier dessin, à partir de
+                // cette image, dont le programme contient « texte » → drawdump/ubo_<étage>_<k>.bin (diagnostic)
+                static const char* ud = getenv("RECOMP_UBO_DUMP");
+                static long ud_frame = ud ? atol(ud) : -1;
+                static std::string ud_txt = ud && strchr(ud, ':') ? std::string(strchr(ud, ':') + 1) : std::string();
+                static bool ud_fait = false;
+                if (!ud_fait && ud_frame >= 0 && g_frame.load() >= (uint64_t)ud_frame) {
+                    ProgramInfo pi;
+                    g_prog.find_key(s.program, &pi);
+                    if (!ud_txt.empty() && pi.label.find(ud_txt) != std::string::npos) {
+                        ud_fait = true;
+                        _mkdir("drawdump");
+                        for (int stg = 0; stg < 6; stg++)
+                            for (int k = 0; k < 32; k++)
+                                if (s.ubo[stg][k].addr && s.ubo[stg][k].size) {
+                                    char p[96];
+                                    snprintf(p, sizeof p, "drawdump/ubo_%d_%d.bin", stg, k);
+                                    if (FILE* f = fopen(p, "wb")) {
+                                        fwrite((const void*)s.ubo[stg][k].addr, 1, std::min<uint64_t>(s.ubo[stg][k].size, 65536), f);
+                                        fclose(f);
+                                    }
+                                }
+                        HLOG("frame", "RECOMP_UBO_DUMP: '%s' at frame %llu written to drawdump/", pi.label.c_str(),
+                             (unsigned long long)g_frame.load());
+                    }
+                }
+            }
             {   // RECOMP_DRAW_DUMP=image:n : vidage du n-ième dessin indexé de l'image
                 static const char* dd = getenv("RECOMP_DRAW_DUMP");
                 static long dd_frame = dd ? atol(dd) : -1, dd_n = dd && strchr(dd, ':') ? atol(strchr(dd, ':') + 1) : 0;
