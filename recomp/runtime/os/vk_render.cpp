@@ -288,6 +288,7 @@ struct Vk {
     // MoltenVK refait toute la résidence de ses milliers de textures chaque fois qu'il est relié : il ne l'est qu'une
     // fois par enregistrement (vkBeginCommandBuffer remet ces drapeaux à faux).
     bool texset_gfx = false, texset_calc = false;
+    VkDescriptorSet gfx_sets[2] = {};   // jeux 0 et 1 (banques) liés en dernier pour le dessin dans l'enregistrement en cours
     uint64_t host_align = 4096;
     uint64_t ubo_align = 256, ubo_max = 65536;   // minUniformBufferOffsetAlignment, maxUniformBufferRange (≤ 64 Ko)
     bool depth_clip_control = false;
@@ -2893,6 +2894,7 @@ void begin_frame() {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(g.cb, &bi);
     g.texset_gfx = g.texset_calc = false;
+    g.gfx_sets[0] = g.gfx_sets[1] = VK_NULL_HANDLE;
     g.dyn = Vk::Dyn{};    // état dynamique indéfini au début d'un tampon de commandes
     g.recording = true;   // compteurs de dessins : remis à zéro à la présentation (plusieurs vidages par image)
     g.cb_draws = 0;
@@ -7935,7 +7937,8 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
             return;
         }
     }
-    if (d.kind == DrawCall::Elements && getenv("RECOMP_UI_PROBE")) {
+    static const bool ui_probe = getenv("RECOMP_UI_PROBE") != nullptr;   // lu une fois : getenv à chaque tracé coûtait ~0,3 ms/image
+    if (d.kind == DrawCall::Elements && ui_probe) {
         float r[8];
         if (ui_rect(s, d, pp->label, r)) {
             static std::set<std::string> vus;
@@ -8487,8 +8490,16 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     g.banques_faits += (repris[0] ? 0 : 1) + (repris[1] ? 0 : 1);
     VkDescriptorSet all[3] = {sets[0], sets[1], g.texset};
 #ifdef __APPLE__
-    // macOS : jeux 0 et 1 (banques) à chaque dessin, jeu 2 (textures) une fois par enregistrement (voir texset_gfx)
-    vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, g.texset_gfx ? 2 : 3, all, 0, nullptr);
+    // macOS : jeu 2 (textures) une fois par enregistrement (voir texset_gfx) ; jeux 0 et 1 (banques) seulement quand ils
+    // changent. Un jeu repris est celui du dessin précédent : le relier faisait refaire à MoltenVK la résidence de ses
+    // tampons (environ 1 700 fois par image devant Andross). Toujours avec g.layout : les liaisons restent valides.
+    if (!g.texset_gfx) {
+        vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 3, all, 0, nullptr);
+    } else {
+        const uint32_t premier = sets[0] != g.gfx_sets[0] ? 0u : 1u, fin = sets[1] != g.gfx_sets[1] ? 2u : 1u;
+        if (premier < fin) vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, premier, fin - premier, all + premier, 0, nullptr);
+    }
+    g.gfx_sets[0] = sets[0], g.gfx_sets[1] = sets[1];
     g.texset_gfx = true;
 #else
     vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 3, all, 0, nullptr);
