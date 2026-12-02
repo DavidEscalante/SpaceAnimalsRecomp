@@ -9,6 +9,7 @@
 // Remplace InitializeFiber / FinalizeFiber / SwitchToFiber / GetCurrentFiber ; les appels
 // internes au SDK (nn::async) passent par le dispatch grâce à recomp/hooks.txt.
 #include "hos.h"
+#include "nvn.h"
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -318,6 +319,29 @@ int replace_libc() {
 }
 }  // namespace
 
+// Grille des lumières : tâche « lightgrid_2_planes_job » (main+0xb8f3c40, appelée par pointeur, donc par le répartiteur ;
+// x0 → [x0] = structure de la construction B, [B+0x10] = vue de rendu). RECOMP_LG_LOG=1 écrit toutes les 240 tâches les
+// champs de profondeur de la vue (0x6c0..0x6ec : proche 0x6d8, loin 0x6dc, loin de la grille 0x6e0) et les paramètres
+// des tranches calculés par la construction (B+0x68d8 : A, B, échelle). Diagnostic de l'effondrement des tranches.
+RecompFn g_lg_orig = nullptr;
+void lg_hook(CPUState* ctx) {
+    static std::atomic<int> n{0};
+    const uint64_t b = *(const uint64_t*)ctx->x[0];
+    g_lg_orig(ctx);
+    // après la tâche : A et B viennent d'être calculés. Fenêtres de 3 images toutes les 600 : chaque appel, avec le
+    // fil et le tampon de sortie (B+0x68d0), pour voir l'ordre des deux états de profondeur dans une image.
+    const uint64_t fr = nvn::g_frame.load();
+    const bool fenetre = fr % 600 < 3;
+    if (n++ % 240 != 0 && !fenetre) return;
+    const uint64_t v = b ? *(const uint64_t*)(b + 0x10) : 0;
+    if (!v) return;
+    const float* f = (const float*)(v + 0x6c0);
+    const float* z = (const float*)(b + 0x68d8);
+    HLOG("lgrid", "f%llu t%llx b %llx view %llx near %g far %g lgfar %g | A %g B %g | out %llx",
+         (unsigned long long)fr, (unsigned long long)(uintptr_t)pthread_self(), (unsigned long long)b,
+         (unsigned long long)v, f[6], f[7], f[8], z[0], z[1], (unsigned long long)*(const uint64_t*)(b + 0x68d0));
+}
+
 void hle_os_init() {
     replace_libc();
     int n = 0;
@@ -331,6 +355,18 @@ void hle_os_init() {
             RecompFn fn = eng_jump;
             rt_register_functions(&a, &fn, 1);
             n++;
+            if (getenv("RECOMP_LG_LOG")) {
+                uint64_t b = m.base + 0xb8f3c40;
+                // (pas rt_lookup ici : avant rt_dispatch_finalize, il trie la table de façon instable et les
+                // remplacements natifs inscrits après les modules peuvent perdre contre le code recompilé)
+                for (const auto& e : rt_dispatch_table())
+                    if (e.first == b) { g_lg_orig = e.second; break; }
+                if (g_lg_orig) {
+                    RecompFn h = lg_hook;
+                    rt_register_functions(&b, &h, 1);
+                    HLOG("hle", "light grid job hooked (RECOMP_LG_LOG)");
+                }
+            }
         }
     HLOG("hle", "nn::os fibers and engine coroutines → Windows fibers (%d functions replaced)", n);
     stub_namespace("_ZN2nn4chat", "GameChat relies on the gsv graphics system, which is bypassed");

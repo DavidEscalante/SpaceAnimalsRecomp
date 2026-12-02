@@ -1,5 +1,18 @@
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm b/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
+index 9092954..c20420f 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
+@@ -157,7 +157,7 @@
+ 	}
+ #endif
+ 
+-	if (!cmdEncoder->_mtlRenderEncoder && cmdEncoder->isUsingMetalArgumentBuffers() && cmdEncoder->getDevice()->hasResidencySet()) {
++	if (!cmdEncoder->_mtlRenderEncoder && cmdEncoder->isUsingMetalArgumentBuffers() && cmdEncoder->getDevice()->useBarrierFences()) {
+ 		cmdEncoder->endCurrentMetalEncoding();
+ 
+ 		for (auto& b : _barriers) {
 diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
-index 8c24deb..54e697e 100644
+index 8c24deb..509d9cb 100644
 --- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
 +++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
 @@ -17,6 +17,7 @@
@@ -10,6 +23,15 @@ index 8c24deb..54e697e 100644
  #include "MVKFramebuffer.h"
  #include "MVKCommandPool.h"
  #include "MVKQueue.h"
+@@ -52,7 +53,7 @@
+ }
+ 
+ void MVKCommandEncodingContext::syncFences(MVKDevice *device, id<MTLCommandBuffer> mtlCommandBuffer) {
+-	if (!device->hasResidencySet()) return;
++	if (!device->useBarrierFences()) return;
+ 
+ 	// Synchronize all stages to their fences at index 0, which will be waited on in the next command buffer.
+ 	for (int i = 0; i < kMVKBarrierStageCount; ++i) {
 @@ -447,9 +448,20 @@
  }
  
@@ -31,8 +53,58 @@ index 8c24deb..54e697e 100644
  
          if(_multiviewPassIndex > prevMVPassIdx) {
              // This means we're in a multiview render pass, and we moved on to the
+@@ -649,7 +661,7 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ 
+ 
+ void MVKCommandEncoder::barrierWait(MVKBarrierStage stage, id<MTLRenderCommandEncoder> mtlEncoder, MTLRenderStages beforeStages) {
+-	if (!isUsingMetalArgumentBuffers() || !getDevice()->hasResidencySet()) return;
++	if (!isUsingMetalArgumentBuffers() || !getDevice()->useBarrierFences()) return;
+ 	for (int i = 0; i < kMVKBarrierStageCount; ++i) {
+ 		auto fenceIndex = _pEncodingContext->fenceSlots.wait[stage][i];
+ 		auto fence = _device->getFence((MVKBarrierStage)i, fenceIndex);
+@@ -658,7 +670,7 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ }
+ 
+ void MVKCommandEncoder::barrierWait(MVKBarrierStage stage, id<MTLBlitCommandEncoder> mtlEncoder) {
+-	if (!isUsingMetalArgumentBuffers() || !getDevice()->hasResidencySet()) return;
++	if (!isUsingMetalArgumentBuffers() || !getDevice()->useBarrierFences()) return;
+ 	for (int i = 0; i < kMVKBarrierStageCount; ++i) {
+ 		auto fenceIndex = _pEncodingContext->fenceSlots.wait[stage][i];
+ 		auto fence = _device->getFence((MVKBarrierStage)i, fenceIndex);
+@@ -667,7 +679,7 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ }
+ 
+ void MVKCommandEncoder::barrierWait(MVKBarrierStage stage, id<MTLComputeCommandEncoder> mtlEncoder) {
+-	if (!isUsingMetalArgumentBuffers() || !getDevice()->hasResidencySet()) return;
++	if (!isUsingMetalArgumentBuffers() || !getDevice()->useBarrierFences()) return;
+ 	for (int i = 0; i < kMVKBarrierStageCount; ++i) {
+ 		auto fenceIndex = _pEncodingContext->fenceSlots.wait[stage][i];
+ 		auto fence = _device->getFence((MVKBarrierStage)i, fenceIndex);
+@@ -676,19 +688,19 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ }
+ 
+ void MVKCommandEncoder::barrierUpdate(MVKBarrierStage stage, id<MTLRenderCommandEncoder> mtlEncoder, MTLRenderStages afterStages) {
+-	if (!isUsingMetalArgumentBuffers() || !getDevice()->hasResidencySet()) return;
++	if (!isUsingMetalArgumentBuffers() || !getDevice()->useBarrierFences()) return;
+ 	auto fence = getBarrierStageFence(stage);
+ 	[mtlEncoder updateFence:fence afterStages:afterStages];
+ }
+ 
+ void MVKCommandEncoder::barrierUpdate(MVKBarrierStage stage, id<MTLBlitCommandEncoder> mtlEncoder) {
+-	if (!isUsingMetalArgumentBuffers() || !getDevice()->hasResidencySet()) return;
++	if (!isUsingMetalArgumentBuffers() || !getDevice()->useBarrierFences()) return;
+ 	auto fence = getBarrierStageFence(stage);
+ 	[mtlEncoder updateFence:fence];
+ }
+ 
+ void MVKCommandEncoder::barrierUpdate(MVKBarrierStage stage, id<MTLComputeCommandEncoder> mtlEncoder) {
+-	if (!isUsingMetalArgumentBuffers() || !getDevice()->hasResidencySet()) return;
++	if (!isUsingMetalArgumentBuffers() || !getDevice()->useBarrierFences()) return;
+ 	auto fence = getBarrierStageFence(stage);
+ 	[mtlEncoder updateFence:fence];
+ }
 diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
-index 25e6017..08bbfc0 100644
+index 25e6017..4d6bf54 100644
 --- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
 +++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
 @@ -136,6 +136,55 @@ enum class MVKResourceUsageStages : uint8_t {
@@ -102,7 +174,7 @@ index 25e6017..08bbfc0 100644
  	/** Add a resource to the list of resources to use. */
  	void add(id<MTLResource> resource, MVKResourceUsageStages stage, bool write);
  	/**
-@@ -158,6 +209,21 @@ struct MVKUseResourceHelper {
+@@ -158,6 +209,22 @@ struct MVKUseResourceHelper {
  	void addImmediate(id<MTLResource> resource, id<MTLCommandEncoder> enc, MVKResourceBinder::UseResource func, MVKResourceUsageStages stage, bool write);
  	void bindAndResetGraphics(id<MTLRenderCommandEncoder> encoder);
  	void bindAndResetCompute(id<MTLComputeCommandEncoder> encoder);
@@ -120,11 +192,12 @@ index 25e6017..08bbfc0 100644
 +	struct HeapUse { id<MTLHeap> heap; MVKResourceUsageStages stages; };
 +	MVKSmallVector<HeapUse, 32> heaps;
 +	size_t lastHeap = 0;
-+	void resetHeaps() { heaps.clear(); lastHeap = 0; viaHeap.clear(); }
++	bool allHeapsDone = false;
++	void resetHeaps() { heaps.clear(); lastHeap = 0; viaHeap.clear(); allHeapsDone = false; }
  };
  
  /**
-@@ -240,6 +306,7 @@ struct MVKMetalSharedCommandEncoderState {
+@@ -240,6 +307,7 @@ struct MVKMetalSharedCommandEncoderState {
  	void reset() {
  		_gpuAddressableResourceStages = MVKResourceUsageStages::None;
  		_useResource.used.clear();
@@ -133,7 +206,7 @@ index 25e6017..08bbfc0 100644
  };
  
 diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
-index 7d16b94..190d970 100644
+index 7d16b94..7eff326 100644
 --- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
 +++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
 @@ -433,6 +433,10 @@ static constexpr bool isUseResource(MVKDescriptorBindOperationCode op) {
@@ -217,7 +290,7 @@ index 7d16b94..190d970 100644
 +	os_unfair_lock_lock(&cacheLock);
 +	os_unfair_lock_lock(&g_recompReplayLock);
 +	RecompResidencyList& c = cache[{set, op.bindingIdx, (uint32_t)op.offset(), (uint8_t)stage, (uint8_t)(target != 0), (uint8_t)tex}];
-+	const uint64_t we = g_recompWriteEpoch.load(std::memory_order_relaxed), le = g_recompLiveEpoch.load(std::memory_order_relaxed);
++	const uint64_t we = g_recompWriteEpoch.load(std::memory_order_acquire), le = g_recompLiveEpoch.load(std::memory_order_acquire);
 +	if (c.writeEpoch != we || c.liveEpoch != le || c.src != src || c.count != count) {
 +		c.heaps.clear();
 +		c.others.clear();
@@ -244,7 +317,18 @@ index 7d16b94..190d970 100644
  static void executeBindOps(id<MTLCommandEncoder> encoder,
                             MVKCommandEncoder& mvkEncoder,
                             const MVKVulkanCommonEncoderState& common,
-@@ -565,6 +640,14 @@ static void executeBindOps(id<MTLCommandEncoder> encoder,
+@@ -548,6 +623,10 @@ static void executeBindOps(id<MTLCommandEncoder> encoder,
+                            MVKStageResourceBindings& bindings,
+                            const MVKResourceBinder& RESTRICT binder) {
+ 	bool didUseResource = false;
++	if (mvkRecompAllHeapsEnabled() && ops.size()) {
++		MVKUseResourceHelper& ur = mvkEncoder.getState().mtlShared()._useResource;
++		if (!ur.allHeapsDone) { mvkRecompUseAllHeaps(encoder, binder.useResource == useResourceCompute); ur.allHeapsDone = true; }
++	}
+ 	for (const MVKDescriptorBindOperation& op : ops) {
+ 		MVKDescriptorSet* set = common._descriptorSets[op.set];
+ 		uint32_t target = op.target;
+@@ -565,6 +644,14 @@ static void executeBindOps(id<MTLCommandEncoder> encoder,
  			if (bindings.descriptorSetResourceUse[op.set].get(op.bindingIdx))
  				continue;
  			didUseResource = true;
@@ -259,7 +343,7 @@ index 7d16b94..190d970 100644
  		}
  
  		switch (op.opcode) {
-@@ -899,6 +982,53 @@ static bool isCompatible(MVKUseResourceHelper::ResourceInfo current, MVKUseResou
+@@ -899,6 +986,53 @@ static bool isCompatible(MVKUseResourceHelper::ResourceInfo current, MVKUseResou
  	}
  }
  
@@ -347,31 +431,166 @@ index 53e45b9..380f396 100644
  	[plDesc release];																// temp release
  	[mtlFunc release];																// temp release
      return cps;
+diff --git a/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm b/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm
+index 3787d6b..6476f84 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include "MVKMTLBufferAllocation.h"
++#include <cstdlib>
+ 
+ 
+ #pragma mark -
+@@ -30,6 +31,18 @@
+ #pragma mark -
+ #pragma mark MVKMTLBufferAllocationPool
+ 
++// [SpaceAnimalsRecomp patch] Pools of temporary Metal buffers (per-command-buffer data) are no longer made purgeable
++// (Volatile) when their last allocation comes back, nor NonVolatile again on the next use. On the AMD GPU of a Mac Pro /
++// Hackintosh (no unified memory) the flip unwires the Shared buffer's pages and wires them again at the next submission:
++// the GPU then demand-pages 64 KB pieces in the middle of a render encoder ("Page On" on a paging channel in Metal System
++// Trace) and stalls ~10 ms each time, every frame. Whether a pool buffer empties at each frame depends on which allocations
++// share it, so the slowdown hit some launches and not others (Star Fox, Andross: 16-60 fps instead of 120).
++// MVK_RECOMP_PURGEABLE_POOLS=1: upstream behaviour.
++static bool mvkRecompPurgeablePools() {
++	static const bool on = [] { const char* e = getenv("MVK_RECOMP_PURGEABLE_POOLS"); return e && *e == '1'; }();
++	return on;
++}
++
+ MVKMTLBufferAllocation* MVKMTLBufferAllocationPool::newObject() {
+     // If we're at the end of the current MTLBuffer, add a new one.
+     if (_nextOffset >= _mtlBufferLength) { addMTLBuffer(); }
+@@ -52,7 +65,7 @@
+ 
+ MVKMTLBufferAllocation* MVKMTLBufferAllocationPool::acquireAllocationUnlocked() {
+     MVKMTLBufferAllocation* ba = acquireObject();
+-    if (!_mtlBuffers[ba->_poolIndex].allocationCount++) {
++    if (!_mtlBuffers[ba->_poolIndex].allocationCount++ && mvkRecompPurgeablePools()) {
+         [ba->_mtlBuffer setPurgeableState: MTLPurgeableStateNonVolatile];
+     }
+     return ba;
+@@ -68,7 +81,7 @@
+ }
+ 
+ void MVKMTLBufferAllocationPool::returnAllocationUnlocked(MVKMTLBufferAllocation* ba) {
+-    if (!--_mtlBuffers[ba->_poolIndex].allocationCount) {
++    if (!--_mtlBuffers[ba->_poolIndex].allocationCount && mvkRecompPurgeablePools()) {
+         [ba->_mtlBuffer setPurgeableState: MTLPurgeableStateVolatile];
+     }
+     returnObject(ba);
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.h b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.h
+index d6c738a..e16013a 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.h
+@@ -536,6 +536,15 @@ public:
+ 	/** Returns whether freeing descriptor sets is allowed. */
+ 	bool freeAllowed() const { return _freeAllowed; }
+ 
++	/**
++	 * [SpaceAnimalsRecomp patch] MVK_RECOMP_DESC_MANAGED=1 (test): descriptor buffers (argument buffers) in Managed
++	 * storage, i.e. a copy in VRAM, instead of Shared (system RAM read over PCIe by every texture fetch that misses
++	 * the GPU caches). recompSyncManaged() sends the CPU-written ranges to VRAM; called before each command buffer commit.
++	 */
++	static bool recompDescManaged();
++	static void recompSyncManaged();
++	static void recompRegister(MVKDescriptorPool* pool, bool add);
++
+ protected:
+ 	MVKDescriptorSet* allocateDescriptorSet();
+ 	VkResult initDescriptorSet(MVKDescriptorSetLayout* mvkDSL, uint32_t variableDescriptorCount, MVKDescriptorSet* set);
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
-index 3cdc623..0708cb5 100644
+index 3cdc623..3cc9c33 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
-@@ -1344,6 +1344,7 @@ static void writeDescriptorSetCPUBufferDispatch(
+@@ -1344,6 +1344,11 @@ static void writeDescriptorSetCPUBufferDispatch(
  	const void* src, size_t srcStride, MVKDescriptorUpdateSourceType srcType,
  	uint32_t start, uint32_t count)
  {
-+	if (binding.descriptorCount >= 1024) g_recompWriteEpoch.fetch_add(1, std::memory_order_relaxed);   // [SpaceAnimalsRecomp patch]
++	// [SpaceAnimalsRecomp patch] invalidate cached residency lists before AND after the write: with only the bump before,
++	// the submit thread could rebuild a list in between, miss the new texture and keep that stale list (its memory then
++	// paged in on demand: the random slow Andross launches).
++	if (binding.descriptorCount >= 1024) g_recompWriteEpoch.fetch_add(1, std::memory_order_release);
++	struct RecompBumpAfter { bool on; ~RecompBumpAfter() { if (on) g_recompWriteEpoch.fetch_add(1, std::memory_order_release); } } recompBump{binding.descriptorCount >= 1024};
  	switch (binding.cpuLayout) {
  #define CASE(x) case MVKDescriptorCPULayout::x: \
  			writeDescriptorSetCPUBuffer<MVKDescriptorCPULayout::x>( \
-@@ -1421,6 +1422,7 @@ static void copyDescriptorSetBinding(
+@@ -1421,6 +1426,9 @@ static void copyDescriptorSetBinding(
  {
  	assert(srcBinding->cpuLayout == dstBinding->cpuLayout);
  	assert(srcBinding->gpuLayout == dstBinding->gpuLayout);
-+	if (dstBinding->descriptorCount >= 1024) g_recompWriteEpoch.fetch_add(1, std::memory_order_relaxed);   // [SpaceAnimalsRecomp patch]
++	// [SpaceAnimalsRecomp patch] invalidate cached residency lists before and after the copy (see writeDescriptorSetCPUBufferDispatch)
++	if (dstBinding->descriptorCount >= 1024) g_recompWriteEpoch.fetch_add(1, std::memory_order_release);
++	struct RecompBumpAfter { bool on; ~RecompBumpAfter() { if (on) g_recompWriteEpoch.fetch_add(1, std::memory_order_release); } } recompBump{dstBinding->descriptorCount >= 1024};
  	MVKDescriptorCPULayout cpu = srcBinding->cpuLayout;
  	if (cpu != MVKDescriptorCPULayout::None) {
  		size_t stride = descriptorCPUSize(cpu);
+@@ -2006,7 +2014,9 @@ static uint32_t calcGroupSizeWithPadding(uint32_t size, uint32_t groups, uint32_
+ 		if (hostOnly) {
+ 			ret->_gpuBuffer = { static_cast<char*>(hostOnlyGPUBuffer), gpuSize };
+ 		} else @autoreleasepool {
+-			ret->_gpuBufferObject = [device->getPhysicalDevice()->getMTLDevice() newBufferWithLength:gpuSize options:MTLResourceStorageModeShared];
++			ret->_gpuBufferObject = [device->getPhysicalDevice()->getMTLDevice() newBufferWithLength:gpuSize
++			                         options:recompDescManaged() ? MTLResourceStorageModeManaged : MTLResourceStorageModeShared];
++			if (recompDescManaged()) recompRegister(ret, true);
+ 			ret->_gpuBuffer = { static_cast<char*>([ret->_gpuBufferObject contents]), gpuSize };
+ 			if (argBufMode == MVKArgumentBufferMode::Metal3)
+ 				ret->_gpuBufferGPUAddress = ret->_gpuBufferObject.gpuAddress;
+@@ -2018,9 +2028,40 @@ static uint32_t calcGroupSizeWithPadding(uint32_t size, uint32_t groups, uint32_
+ }
+ 
+ MVKDescriptorPool::~MVKDescriptorPool() {
++	if (_gpuBufferObject && recompDescManaged()) recompRegister(this, false);
+ 	[_gpuBufferObject release];
+ }
+ 
++// [SpaceAnimalsRecomp patch] see MVKDescriptorPool::recompDescManaged
++static std::vector<MVKDescriptorPool*> g_recompManagedPools;
++static os_unfair_lock g_recompManagedLock = OS_UNFAIR_LOCK_INIT;
++bool MVKDescriptorPool::recompDescManaged() {
++	static const bool on = [] { const char* e = getenv("MVK_RECOMP_DESC_MANAGED"); return e && *e == '1'; }();
++	return on;
++}
++void MVKDescriptorPool::recompRegister(MVKDescriptorPool* pool, bool add) {
++	os_unfair_lock_lock(&g_recompManagedLock);
++	if (add) g_recompManagedPools.push_back(pool);
++	else g_recompManagedPools.erase(std::remove(g_recompManagedPools.begin(), g_recompManagedPools.end(), pool), g_recompManagedPools.end());
++	os_unfair_lock_unlock(&g_recompManagedLock);
++}
++void MVKDescriptorPool::recompSyncManaged() {
++	if (!recompDescManaged()) return;
++	static uint64_t logged = 0;
++	uint64_t total = 0;
++	os_unfair_lock_lock(&g_recompManagedLock);
++	for (MVKDescriptorPool* p : g_recompManagedPools) {
++		const NSUInteger n = std::min<NSUInteger>(p->_gpuBufferUsed, p->_gpuBuffer.size());
++		if (n) { [p->_gpuBufferObject didModifyRange:NSMakeRange(0, n)]; total += n; }
++	}
++	const size_t npools = g_recompManagedPools.size();
++	os_unfair_lock_unlock(&g_recompManagedLock);
++	if (total > logged * 2 + (1 << 20)) {
++		logged = total;
++		fprintf(stderr, "[recomp] MVK_RECOMP_DESC_MANAGED: %zu pools, %.1f MB synced per commit\n", npools, total / 1048576.0);
++	}
++}
++
+ // Find and return an array of variable descriptor counts from the pNext chain of pCreateInfo,
+ // or return nullptr if the chain does not include variable descriptor counts.
+ static const uint32_t* getVariableDecriptorCounts(const VkDescriptorSetAllocateInfo* pAllocateInfo) {
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
-index 534a414..0228008 100644
+index 534a414..96f1f7c 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
-@@ -549,6 +549,14 @@ typedef struct MVKMTLBlitEncoder {
+@@ -17,6 +17,7 @@
+  */
+ 
+ #pragma once
++#include <cstdlib>
+ 
+ #include "MVKFoundation.h"
+ #include "MVKVulkanAPIObject.h"
+@@ -549,6 +550,18 @@ typedef struct MVKMTLBlitEncoder {
  // and potentially introduce extra synchronization on previous invocations of the same stage.
  static const uint32_t kMVKBarrierFenceCount = 64;
  
@@ -381,27 +600,85 @@ index 534a414..0228008 100644
 +extern std::atomic<uint64_t> g_recompWriteEpoch;
 +extern std::atomic<uint64_t> g_recompLiveEpoch;
 +extern os_unfair_lock g_recompReplayLock;
++// [SpaceAnimalsRecomp patch] MVK_RECOMP_ALL_HEAPS=1 (test): every live MTLHeap of the device, declared once per encoder.
++bool mvkRecompAllHeapsEnabled();
++void mvkRecompHeapRegister(id<MTLHeap> heap, bool add);
++void mvkRecompUseAllHeaps(id<MTLCommandEncoder> enc, bool compute);
 +bool mvkRecompResidencyCacheEnabled();
 +
  class MVKLiveList {
  	// std::mutex is kind of massive and we're making a lot of these...
  	class Lock {
+@@ -1019,6 +1032,17 @@ public:
+ #endif
+ 	}
+ 
++	/**
++	 * [SpaceAnimalsRecomp patch] Metal fences for Vulkan execution barriers: upstream only with a residency set. Also
++	 * when the game's untracked heaps are on (MVK_RECOMP_UNTRACKED_MIN_MB / MVK_RECOMP_HEAP_UNTRACKED), since Metal then
++	 * no longer orders writes and reads of those resources. MVK_RECOMP_FENCE_BARRIERS=0/1 forces it off/on.
++	 */
++	bool useBarrierFences() {
++		static const int forced = [] { const char* e = getenv("MVK_RECOMP_FENCE_BARRIERS"); return e ? (*e == '1' ? 1 : 0) : -1; }();
++		static const bool untracked = getenv("MVK_RECOMP_UNTRACKED_MIN_MB") || (getenv("MVK_RECOMP_HEAP_UNTRACKED") && *getenv("MVK_RECOMP_HEAP_UNTRACKED") == '1');
++		return forced >= 0 ? forced == 1 : (hasResidencySet() || untracked);
++	}
++
+ #pragma mark Construction
+ 
+ 	/** Constructs an instance on the specified physical device. */
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
-index 9772757..879f34b 100644
+index 9772757..28cc94f 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
-@@ -3751,7 +3751,19 @@ static uint32_t mvkGetEntryProperty(io_registry_entry_t entry, CFStringRef prope
- 	group->entries[object]++;
+@@ -3746,12 +3746,52 @@ static uint32_t mvkGetEntryProperty(io_registry_entry_t entry, CFStringRef prope
  }
  
+ void MVKLiveList::add(id object) {
+-	Group* group = getGroup(object);
+-	std::lock_guard<Lock> guard(group->lock);
+-	group->entries[object]++;
++	{
++		Group* group = getGroup(object);
++		std::lock_guard<Lock> guard(group->lock);
++		group->entries[object]++;
++	}
++	// [SpaceAnimalsRecomp patch] a resource that becomes live after a cached residency list was built (it failed the
++	// live check then) must invalidate that list too, or it is never declared to the encoders.
++	extern std::atomic<uint64_t> g_recompLiveEpoch;
++	g_recompLiveEpoch.fetch_add(1, std::memory_order_release);
++}
++
 +std::atomic<uint64_t> g_recompWriteEpoch{1};
 +std::atomic<uint64_t> g_recompLiveEpoch{1};
 +os_unfair_lock g_recompReplayLock = OS_UNFAIR_LOCK_INIT;
++static std::vector<id<MTLHeap>> g_recompAllHeaps;
++static os_unfair_lock g_recompAllHeapsLock = OS_UNFAIR_LOCK_INIT;
++bool mvkRecompAllHeapsEnabled() {
++	static const bool on = [] { const char* e = getenv("MVK_RECOMP_ALL_HEAPS"); return e && *e == '1'; }();
++	return on;
++}
++void mvkRecompHeapRegister(id<MTLHeap> heap, bool add) {
++	if (!heap || !mvkRecompAllHeapsEnabled()) return;
++	os_unfair_lock_lock(&g_recompAllHeapsLock);
++	if (add) g_recompAllHeaps.push_back(heap);
++	else g_recompAllHeaps.erase(std::remove(g_recompAllHeaps.begin(), g_recompAllHeaps.end(), heap), g_recompAllHeaps.end());
++	os_unfair_lock_unlock(&g_recompAllHeapsLock);
++}
++void mvkRecompUseAllHeaps(id<MTLCommandEncoder> enc, bool compute) {
++	os_unfair_lock_lock(&g_recompAllHeapsLock);
++	if (!g_recompAllHeaps.empty()) {
++		if (compute) [(id<MTLComputeCommandEncoder>)enc useHeaps: g_recompAllHeaps.data() count: g_recompAllHeaps.size()];
++		else [(id<MTLRenderCommandEncoder>)enc useHeaps: g_recompAllHeaps.data() count: g_recompAllHeaps.size()
++		                                          stages: MTLRenderStageVertex | MTLRenderStageFragment];
++	}
++	os_unfair_lock_unlock(&g_recompAllHeapsLock);
++}
 +bool mvkRecompResidencyCacheEnabled() {
 +	static const bool on = [] { const char* e = getenv("MVK_RECOMP_RESIDENCY_CACHE"); return !e || *e != '0'; }();
 +	return on;
-+}
-+
+ }
+ 
  void MVKLiveList::remove(id object) {
 +	// [SpaceAnimalsRecomp patch] invalidate cached residency lists before the object can be released
 +	os_unfair_lock_lock(&g_recompReplayLock);
@@ -411,7 +688,7 @@ index 9772757..879f34b 100644
  	std::lock_guard<Lock> guard(group->lock);
  	auto it = group->entries.find(object);
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.mm
-index e6e7786..59db393 100644
+index e6e7786..a7d1559 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKDeviceMemory.mm
 @@ -17,6 +17,13 @@
@@ -428,7 +705,23 @@ index e6e7786..59db393 100644
  #include "MVKBuffer.h"
  #include "MVKImage.h"
  #include "MVKQueue.h"
-@@ -228,6 +235,11 @@
+@@ -223,11 +230,26 @@
+ 	heapDesc.cpuCacheMode = _mtlCPUCacheMode;
+ 	// For now, use tracked resources. Later, we should probably default
+ 	// to untracked, since Vulkan uses explicit barriers anyway.
+-	heapDesc.hazardTrackingMode = MTLHazardTrackingModeTracked;
+-	heapDesc.size = _allocationSize;
++	// [SpaceAnimalsRecomp patch] MVK_RECOMP_HEAP_UNTRACKED=1 (test): untracked heaps. Metal tracks hazards per heap, so a
++	// write to any resource in a tracked heap makes later encoders that read ANY resource of that heap wait for it.
++	static const bool recompUntracked = [] { const char* e = getenv("MVK_RECOMP_HEAP_UNTRACKED"); return e && *e == '1'; }();
++	// [SpaceAnimalsRecomp patch] MVK_RECOMP_UNTRACKED_MIN_MB=n (test): only heaps of at least n MB untracked (the game's
++	// shared texture blocks), so a write to one resource does not order every reader of the whole heap.
++	static const uint64_t recompUntrackedMin = [] { const char* e = getenv("MVK_RECOMP_UNTRACKED_MIN_MB"); return e ? strtoull(e, nullptr, 10) << 20 : 0ull; }();
++	const bool untracked = recompUntracked || (recompUntrackedMin && _allocationSize >= recompUntrackedMin);
++	heapDesc.hazardTrackingMode = untracked ? MTLHazardTrackingModeUntracked : MTLHazardTrackingModeTracked;
++	// [SpaceAnimalsRecomp patch] MVK_RECOMP_HEAP_ALIGN_MB=n (test): heap sizes rounded up to a multiple of n MB
++	static const uint64_t recompHeapAlign = [] { const char* e = getenv("MVK_RECOMP_HEAP_ALIGN_MB"); return e ? strtoull(e, nullptr, 10) << 20 : 0ull; }();
++	heapDesc.size = recompHeapAlign ? (_allocationSize + recompHeapAlign - 1) / recompHeapAlign * recompHeapAlign : _allocationSize;
  	_mtlHeap = [getMTLDevice() newHeapWithDescriptor: heapDesc];	// retained
  	[heapDesc release];
  	if (!_mtlHeap) { return false; }
@@ -437,14 +730,16 @@ index e6e7786..59db393 100644
 +	// useHeap / useResource in the encoder (bindless texture tables) was paged in on demand, 64 KB at a time (Andross:
 +	// 100-260 GPU page-ins per second, ~55 ms of GPU per frame instead of ~9). MVK_RECOMP_NO_HEAP_IN_SET=1: as before.
 +	if (mvkRecompHeapInSet()) { _device->makeResident(_mtlHeap); }
++	mvkRecompHeapRegister(_mtlHeap, true);
  
  	propagateDebugName();
  
-@@ -518,6 +530,7 @@
+@@ -518,6 +540,8 @@
  		[buf release];
  	}
  
 +	if (_mtlHeap && mvkRecompHeapInSet()) { _device->removeResidency(_mtlHeap); }
++	if (_mtlHeap) mvkRecompHeapRegister(_mtlHeap, false);
  	[_mtlHeap release];
  	_mtlHeap = nil;
  
@@ -533,10 +828,18 @@ index ef8ca60..d4b10fd 100644
  		addPresentedHandler(mtlDrwbl, presentInfo, signaler);
  
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
-index dec4b45..bd4fa1a 100644
+index dec4b45..cc15a57 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
-@@ -28,6 +28,13 @@
+@@ -18,6 +18,7 @@
+ 
+ #include "MVKInstance.h"
+ #include "MVKQueue.h"
++#include "MVKDescriptorSet.h"
+ #include "MVKSurface.h"
+ #include "MVKSwapchain.h"
+ #include "MVKSync.h"
+@@ -28,6 +29,13 @@
  using namespace std;
  
  
@@ -550,7 +853,7 @@ index dec4b45..bd4fa1a 100644
  #pragma mark -
  #pragma mark MVKQueueFamily
  
-@@ -172,8 +179,13 @@
+@@ -172,8 +180,13 @@
  	if (getMVKConfig().debugMode) {
  		mtlCmdBuffDesc.errorOptions |= MTLCommandBufferErrorOptionEncoderExecutionStatus;
  	}
@@ -564,7 +867,7 @@ index dec4b45..bd4fa1a 100644
  
  	addPerformanceInterval(getPerformanceStats().queue.retrieveMTLCommandBuffer, startTime);
  	NSString* mtlCmdBuffLabel = getMTLCommandBufferLabel(cmdUse);
-@@ -546,7 +558,11 @@
+@@ -546,13 +559,18 @@
  	_activeMTLCommandBuffer = nil;
  
  	uint64_t startTime = getPerformanceTimestamp();
@@ -576,7 +879,14 @@ index dec4b45..bd4fa1a 100644
  		addPerformanceInterval(getPerformanceStats().queue.mtlCommandBufferExecution, startTime);
  		if (signalCompletion) { this->finish(); }	// Must be the last thing the completetion callback does.
  	}];
-@@ -665,10 +681,14 @@
+ 
+ 	// Retrieve the result before committing MTLCommandBuffer, because finish() will destroy this instance.
+ 	VkResult rslt = mtlCmdBuff ? getConfigurationResult() : VK_ERROR_OUT_OF_POOL_MEMORY;
++	MVKDescriptorPool::recompSyncManaged();   // [SpaceAnimalsRecomp patch] MVK_RECOMP_DESC_MANAGED
+ 	[mtlCmdBuff commit];
+ 	[mtlCmdBuff release];		// retained
+ 
+@@ -665,10 +683,14 @@
  template <size_t N>
  void MVKQueueFullCommandBufferSubmission<N>::submitCommandBuffers() {
  	uint64_t startTime = getPerformanceTimestamp();

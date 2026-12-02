@@ -151,7 +151,7 @@ inline uint64_t hz_ns(std::chrono::steady_clock::time_point t0) {   // ns écoul
     X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkCreateFence) X(vkWaitForFences)         \
     X(vkResetFences) X(vkCreateSemaphore) X(vkResetCommandPool) X(vkCreateImage) X(vkGetImageMemoryRequirements) \
     X(vkAllocateMemory) X(vkBindImageMemory) X(vkCreateImageView) X(vkCreateBuffer)                            \
-    X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) X(vkMapMemory) X(vkGetMemoryHostPointerPropertiesEXT) \
+    X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) X(vkMapMemory) X(vkFlushMappedMemoryRanges) X(vkGetMemoryHostPointerPropertiesEXT) \
     X(vkCreateSampler) X(vkCreateDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkCreateDescriptorPool)       \
     X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCreateShaderModule)      \
     X(vkCreateGraphicsPipelines) X(vkCmdBeginRendering) X(vkCmdEndRendering) X(vkCmdPipelineBarrier2)          \
@@ -276,6 +276,7 @@ struct Vk {
     bool prof = false;
     float ts_period = 1.0f;
     std::vector<std::string> qlabel;
+    std::vector<std::string> qinfo;   // RECOMP_GPU_PROFILE_DRAWS : détails par dessin
     std::vector<std::string> qpass;   // cible du dessin (« 2048x2048 depth only »…), « compute » pour un calcul
     std::vector<uint64_t> qverts;     // sommets traités (count × instances)
     std::string prof_why;   // RECOMP_GPU_PROFILE=auto : raison du déclenchement de l'image profilée
@@ -650,6 +651,7 @@ uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
     return UINT32_MAX;
 }
 
+bool ubo_vram();   // RECOMP_UBO_VRAM (plus bas, près de ring_take)
 bool make_buffer(uint64_t size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBuffer* b,
                  VkDeviceMemory* m) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -1421,9 +1423,12 @@ bool init(HWND hwnd) {
         cai.commandBufferCount = 1;
         VKCHK(vkAllocateCommandBuffers(g.dev, &cai, &s.cb));
         VKCHK(vkCreateSemaphore(g.dev, &sci, nullptr, &s.sem_acq));
+        if (ubo_vram()) g.ringsize = 128ull << 20;
         if (!make_buffer(g.ringsize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &s.ring, &s.ringmem))
+                         ubo_vram() ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+                                    : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                         &s.ring, &s.ringmem))
             return false;
         VKCHK(vkMapMemory(g.dev, s.ringmem, 0, VK_WHOLE_SIZE, 0, (void**)&s.ringptr));
     }
@@ -1753,6 +1758,16 @@ void pools_released_locked(uint64_t addr, uint64_t size) {
 // et quand l'anneau reboucle.
 uint64_t g_banques_gen = 1;
 
+// RECOMP_UBO_VRAM=1 (essai, Mac) : l'anneau des constantes est en mémoire « managed » (copie en mémoire vidéo, envoyée
+// avant chaque soumission) et chaque tampon uniforme du jeu y est recopié au lieu d'être lu par le GPU dans la RAM du PC
+// à travers le bus PCIe (mémoire importée). Sur la RX 6950 XT, un défaut de cache sur la RAM coûte ~70 fois une lecture
+// en mémoire vidéo (scratchpad sysrd).
+bool ubo_vram() {
+    static const bool on = getenv("RECOMP_UBO_VRAM") && *getenv("RECOMP_UBO_VRAM") == '1';
+    return on;
+}
+uint64_t g_ring_haut = 0;   // fin de la partie écrite de l'anneau depuis le début de l'enregistrement (envoi au GPU)
+
 // Place de n octets dans l'anneau des constantes (alignée sur 256, assez pour les tampons uniformes)
 uint64_t ring_take(uint64_t n) {
     uint64_t off = (g.ringoff + 255) & ~255ull;
@@ -1763,6 +1778,7 @@ uint64_t ring_take(uint64_t n) {
         g_banques_gen++;
     }
     g.ringoff = off + n;
+    g_ring_haut = std::max(g_ring_haut, g.ringoff);
     return off;
 }
 
@@ -1774,6 +1790,21 @@ bool bank_from_guest(uint64_t addr, uint64_t size, VkDescriptorBufferInfo* bi) {
     VkBuffer b;
     uint64_t o;
     if (!find_pool(addr, size, &b, &o)) return false;
+    if (ubo_vram()) {
+        static std::unordered_map<uint64_t, uint64_t> copies;   // (adresse, taille) → décalage dans l'anneau
+        static uint64_t copies_gen = 0;
+        if (copies_gen != g_banques_gen) copies.clear(), copies_gen = g_banques_gen;
+        const uint64_t cle = addr * 131 + size;
+        auto it = copies.find(cle);
+        if (it == copies.end()) {
+            const uint64_t off = ring_take(size);
+            if (copies_gen != g_banques_gen) copies.clear(), copies_gen = g_banques_gen;   // l'anneau a rebouclé
+            memcpy(g.ringptr + off, (const void*)addr, size);
+            it = copies.emplace(cle, off).first;
+        }
+        *bi = {g.ring, it->second, size};
+        return true;
+    }
     if (o % g.ubo_align == 0) {
         *bi = {b, o, size};
         return true;
@@ -2758,10 +2789,23 @@ void ft_end(bool present, uint64_t frame) {
 
 // ---- blocs de mémoire vidéo des textures (2026-11-18, runs 22-24)
 // Un vkAllocateMemory par image coûtait ≈ 0,1 à 2 ms (5 à 28 ms par changement de scène, 82 images à ≈ 48 s). Les
-// textures du jeu (packagées ou compressées, 16 Mo au plus) sont taillées dans des blocs de 64 Mo : premier trou
+// textures du jeu (packagées ou compressées, 16 Mo au plus) sont taillées dans des blocs (VRAM_BLOC) : premier trou
 // assez grand, trous voisins fusionnés au retour ; un seul bloc vide est gardé. RECOMP_NO_IMAGE_BLOCKS=1 : une
 // allocation par image, comme avant.
-constexpr uint64_t VRAM_BLOC = 64ull << 20, VRAM_BLOC_IMAGE_MAX = 16ull << 20;
+// RECOMP_VRAM_BLOC_MB=n : taille des blocs en Mo (16 à 4096). Sous macOS chaque bloc devient un tas Metal (MoltenVK) ;
+// avec des blocs de 64 Mo, ≈ 2 lancements sur 3 avaient l'Andross lent (GPU bloqué sur la mémoire, 16 à 60 i/s), avec
+// des blocs de 1 Go 1 sur 10 (2026-12-01, 24 lancements alternés) : 1 Go par défaut sur Mac, 64 Mo ailleurs.
+const uint64_t VRAM_BLOC = [] {
+#ifdef __APPLE__
+    constexpr uint64_t defaut = 1024;
+#else
+    constexpr uint64_t defaut = 64;
+#endif
+    const char* e = getenv("RECOMP_VRAM_BLOC_MB");
+    const uint64_t mo = e ? strtoull(e, nullptr, 10) : 0;
+    return (mo >= 16 && mo <= 4096 ? mo : defaut) << 20;
+}();
+constexpr uint64_t VRAM_BLOC_IMAGE_MAX = 16ull << 20;
 struct BlocVram {
     VkDeviceMemory mem = VK_NULL_HANDLE;
     uint32_t type = 0;
@@ -2771,7 +2815,9 @@ struct BlocVram {
 std::vector<BlocVram> g_blocs_vram;
 uint64_t g_blocs_vram_n = 0;
 bool vram_prendre(uint32_t type, uint64_t taille, uint64_t align, VkDeviceMemory* mem, int32_t* bloc, uint64_t* off) {
-    align = std::max<uint64_t>(1, align);
+    // RECOMP_BLOC_ALIGN_KB=N (essai) : chaque image d'un bloc partagé commence sur un multiple de N Ko
+    static const uint64_t align_min = [] { const char* e = getenv("RECOMP_BLOC_ALIGN_KB"); return e ? strtoull(e, nullptr, 10) << 10 : 0ull; }();
+    align = std::max<uint64_t>(std::max<uint64_t>(1, align), align_min);
     auto essayer = [&](size_t i) {
         BlocVram& b = g_blocs_vram[i];
         if (!b.mem || b.type != type) return false;
@@ -2889,6 +2935,7 @@ void begin_frame() {
     s.dcur = 0;
     dlss_emplacement(g.slot);
     g.cb = s.cb, g.ring = s.ring, g.ringptr = s.ringptr, g.ringoff = 0;
+    g_ring_haut = 0;
     g_banques_gen++;
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -3193,12 +3240,14 @@ int prof_begin() {
     vkCmdWriteTimestamp2(g.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g.qpool, (uint32_t)q);
     return q;
 }
-void prof_end(int q, const std::string& label, const std::string& pass = "compute", uint64_t verts = 0) {
+void prof_end(int q, const std::string& label, const std::string& pass = "compute", uint64_t verts = 0,
+              const std::string& info = std::string()) {
     if (q < 0) return;
     vkCmdWriteTimestamp2(g.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g.qpool, (uint32_t)q + 1);
     g.qlabel.push_back(label);
     g.qpass.push_back(pass);
     g.qverts.push_back(verts);
+    g.qinfo.push_back(info);
 }
 // à la présentation, après l'attente du GPU : bilan de l'image profilée, puis armement de la suivante.
 // RECOMP_GPU_PROFILE=N : l'image N ; RECOMP_GPU_PROFILE=auto : l'image qui suit une image lente (temps GPU au-delà
@@ -3210,8 +3259,10 @@ void prof_frame(uint64_t frame, double acquire_ms) {
     // RECOMP_GPU_PROFILE=slow : chaque image est mesurée (attente des résultats), seules celles dont les mesures
     // couvrent plus de 30 ms sont écrites (saccades des transitions : copies, effacements et dessins de l'image même)
     static const bool lente = pe && !strcmp(pe, "slow");
-    static const long pf = pe && !autom && !lente ? atol(pe) : -1;
-    if (pf < 0 && !autom && !lente) return;
+    // RECOMP_GPU_PROFILE=every:N : une image sur N (aussi dans les parties rapides, pour comparer)
+    static const long tous = pe && !strncmp(pe, "every:", 6) ? atol(pe + 6) : 0;
+    static const long pf = pe && !autom && !lente && !tous ? atol(pe) : -1;
+    if (pf < 0 && !autom && !lente && !tous) return;
     if (g.prof) {
         g.prof = false;
         std::vector<uint64_t> ts(g.qn, 0);
@@ -3277,13 +3328,28 @@ void prof_frame(uint64_t frame, double acquire_ms) {
             for (size_t k = 0; k < v.size() && k < 30; k++)
                 HLOG("gpuprof", "  %6.2f ms  %4.1f %%  %s", v[k].first, total > 0 ? 100.0 * v[k].first / total : 0.0,
                      v[k].second.c_str());
+            // RECOMP_GPU_PROFILE_DRAWS=1 : chaque mesure de l'image dans gpuprof_draws_<image>.txt (début, durée, programme)
+            if (getenv("RECOMP_GPU_PROFILE_DRAWS")) {
+                char nom[96];
+                snprintf(nom, sizeof nom, "gpuprof_draws_%llu.txt", (unsigned long long)frame);
+                if (FILE* f = fopen(nom, "w")) {
+                    for (size_t k = 0; k < g.qlabel.size() && 2 * k + 1 < ts.size(); k++) {
+                        const double deb = ts[2 * k] >= t0 && t0 != ~0ull ? (ts[2 * k] - t0) * g.ts_period * 1e-6 : -1.0;
+                        const double ms = ts[2 * k + 1] > ts[2 * k] ? (ts[2 * k + 1] - ts[2 * k]) * g.ts_period * 1e-6 : 0.0;
+                        fprintf(f, "%zu\t%.4f\t%.4f\t%s\t%s\t%llu\t%s\n", k, deb, ms, g.qlabel[k].c_str(),
+                                k < g.qpass.size() ? g.qpass[k].c_str() : "?", (unsigned long long)(k < g.qverts.size() ? g.qverts[k] : 0),
+                                k < g.qinfo.size() ? g.qinfo[k].c_str() : "");
+                    }
+                    fclose(f);
+                }
+            }
             for (size_t k = 0; k < vp.size() && k < 12; k++)   // par cible : passes d'ombres, prépasse, rendu principal…
                 HLOG("gpuprof", "  target %6.2f ms  %4.1f %%  %s", vp[k].first, total > 0 ? 100.0 * vp[k].first / total : 0.0,
                      vp[k].second.c_str());
         }
     }
 rearmer:
-    bool arm = (long)frame + 1 == pf || lente;
+    bool arm = (long)frame + 1 == pf || lente || (tous > 0 && (long)(frame + 1) % tous == 0);
     if (autom) {
         constexpr int MAXCAP = 100;
         static int ncap = 0;
@@ -3316,6 +3382,7 @@ rearmer:
         g.qlabel.clear();
         g.qpass.clear();
         g.qverts.clear();
+        g.qinfo.clear();
         g.prof = true;
     }
 }
@@ -4404,7 +4471,33 @@ Image* get_image(uint64_t texkey) {
     ai.allocationSize = mr.size;
     ai.memoryTypeIndex = mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     static const bool sans_blocs = getenv("RECOMP_NO_IMAGE_BLOCKS") != nullptr;
-    if (!sans_blocs && (im.packaged || is_compressed(fi.vk)) && !is_depth(fi.vk) && mr.size <= VRAM_BLOC_IMAGE_MAX &&
+    // RECOMP_DEDICATED=all|3d|storage|rt|spk|comp|pkg (essai, liste séparée par des virgules) : ces images ont une allocation
+    // dédiée (VkMemoryDedicatedAllocateInfo), donc une texture Metal à part, hors des tas de MoltenVK.
+    static const std::string dedie_env = getenv("RECOMP_DEDICATED") ? getenv("RECOMP_DEDICATED") : "";
+    auto dedie_a = [&](const char* c) { return dedie_env.find(c) != std::string::npos; };
+    const bool dedie = !dedie_env.empty() &&
+                       (dedie_a("all") || (dedie_a("3d") && is3d) || (dedie_a("storage") && im.storage) ||
+                        (dedie_a("rt") && im.storage && !im.packaged) || (dedie_a("spk") && im.storage && im.packaged) ||
+                        (dedie_a("comp") && is_compressed(fi.vk)) || (dedie_a("pkg") && im.packaged));
+    VkMemoryDedicatedAllocateInfo dai{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    dai.image = im.img;
+    if (dedie) ai.pNext = &dai;
+    // RECOMP_BLOC_TOUT=1 (essai) : toutes les images sans profondeur jusqu'à 256 Mo vont aussi dans les blocs (cibles de
+    // rendu, images de stockage) ; =2 : profondeur comprise. Moins de tas Metal sous MoltenVK.
+    // macOS : =2 par défaut (2026-12-02 : écran titre, 18 lancements sur 18 au meilleur niveau, contre 3 mauvais et 9
+    // moyens sur 18 sans ; la cible de profondeur et la cible 1 que le dessin « standard » à 26 460 sommets échantillonne
+    // en même temps qu'il les écrit ne tombent plus dans l'état lent). RECOMP_BLOC_TOUT=0 : comme avant.
+#ifdef __APPLE__
+    static const int bloc_tout = getenv("RECOMP_BLOC_TOUT") ? atoi(getenv("RECOMP_BLOC_TOUT")) : 2;
+#else
+    static const int bloc_tout = getenv("RECOMP_BLOC_TOUT") ? atoi(getenv("RECOMP_BLOC_TOUT")) : 0;
+#endif
+    // RECOMP_BLOC_LECTURE=1 (essai) : les images que le GPU écrit (storage) restent hors des blocs partagés.
+    static const bool bloc_lecture = getenv("RECOMP_BLOC_LECTURE") != nullptr;
+    const bool en_bloc = bloc_tout ? ((bloc_tout >= 2 || !is_depth(fi.vk)) && mr.size <= (256ull << 20) && mr.size <= VRAM_BLOC)
+                                   : ((im.packaged || is_compressed(fi.vk)) && !is_depth(fi.vk) && mr.size <= VRAM_BLOC_IMAGE_MAX &&
+                                      !(bloc_lecture && im.storage));
+    if (!sans_blocs && !dedie && en_bloc &&
         ai.memoryTypeIndex != UINT32_MAX && vram_prendre(ai.memoryTypeIndex, mr.size, mr.alignment, &im.mem, &im.bloc, &im.moff)) {
         im.mtaille = mr.size;   // taillée dans un bloc partagé
     } else if (VkResult ar = vkAllocateMemory(g.dev, &ai, nullptr, &im.mem); ar != VK_SUCCESS) {
@@ -4566,8 +4659,10 @@ VkSampler get_sampler(const nvn::SamplerInfo& s) {
     ci.addressModeV = wrap(s.wrap[1]);
     ci.addressModeW = wrap(s.wrap[2]);
     ci.mipLodBias = s.lod_bias;
-    ci.maxAnisotropy = std::max(1.0f, std::min(16.0f, s.max_aniso));
-    ci.anisotropyEnable = s.max_aniso > 1.0f;
+    // RECOMP_MAX_ANISO=n : plafond du filtrage anisotrope (diagnostic, 1 = aucun)
+    static const float aniso_max = getenv("RECOMP_MAX_ANISO") ? (float)atof(getenv("RECOMP_MAX_ANISO")) : 16.0f;
+    ci.maxAnisotropy = std::max(1.0f, std::min(aniso_max, s.max_aniso));
+    ci.anisotropyEnable = ci.maxAnisotropy > 1.0f;
     ci.minLod = s.min_lod;
     ci.maxLod = s.max_lod;
     if (s.min <= 1 && !old_filt) ci.minLod = 0, ci.maxLod = 0.25f;   // filtre sans mipmap : niveau de base seul (GL)
@@ -6341,6 +6436,13 @@ uint64_t submit_cb(const char* where, VkSemaphore wait_bin = VK_NULL_HANDLE, VkS
     si.pCommandBuffers = &g.cb;
     si.signalSemaphoreCount = signal_bin ? 2 : 1;
     si.pSignalSemaphores = sig;
+    if (ubo_vram() && g_ring_haut) {   // anneau « managed » : la partie écrite part en mémoire vidéo avant le travail
+        VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+        mr.memory = s.ringmem;
+        mr.offset = 0;
+        mr.size = std::min<uint64_t>((g_ring_haut + 255) & ~255ull, g.ringsize);
+        vkFlushMappedMemoryRanges(g.dev, 1, &mr);
+    }
     check_vk(vkQueueSubmit(g.q, 1, &si, VK_NULL_HANDLE), where);
     s.serial = val;
     s.staging.insert(s.staging.end(), g.staging.begin(), g.staging.end());
@@ -8031,7 +8133,10 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     {   // RECOMP_DRAW_WATCH=hash : liaisons des dessins de ce shader (textures séparées → image, cible en cours ?)
         static const char* watch = getenv("RECOMP_DRAW_WATCH");
         static int nlog = 0;
-        if (watch && nlog < 400 && ((vs && vs->hash == watch) || (fs && fs->hash == watch))) {
+        // RECOMP_DRAW_WATCH_VERTS=n : seulement les dessins de n sommets (retrouver un dessin du profil par son nombre de sommets)
+        static const long watch_n = getenv("RECOMP_DRAW_WATCH_VERTS") ? atol(getenv("RECOMP_DRAW_WATCH_VERTS")) : -1;
+        if (watch && nlog < 400 && (watch_n < 0 || (long)d.count == watch_n) &&
+            ((vs && vs->hash == watch) || (fs && fs->hash == watch))) {
             nlog++;
             auto desc = [&](uint64_t h) -> std::string {
                 uint32_t tid = h & 0xfffff;
@@ -8607,8 +8712,34 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     if (pq >= 0) {   // sans fragment shader : le vertex shader identifie le programme (20 variantes du même fichier)
         char pass[64];
         snprintf(pass, sizeof pass, "%ux%u%s", W, H, rts[0] ? "" : " depth only");
+        std::string info;
+        // RECOMP_GPU_PROFILE_DRAWS : banques de constantes 8, 9 et 10 (grille de lumières, index, lumières) du premier dessin
+        // du shader de fragments des bâtiments, une fois par image profilée
+        if (g.prof && getenv("RECOMP_GPU_PROFILE_DRAWS") && fs && fs->hash == "997cd60218a4a03d") {
+            static uint64_t derniere = ~0ull;
+            if (derniere != g.cur_frame) {
+                derniere = g.cur_frame;
+                for (int bank = 8; bank <= 10; bank++) {
+                    const auto& u = s.ubo[1][bank - 3];
+                    if (!u.addr || !u.size || !mem_valid(u.addr, std::min<uint64_t>(u.size, 65536))) continue;
+                    char nom[96];
+                    snprintf(nom, sizeof nom, "bankdump_%llu_%d.bin", (unsigned long long)g.cur_frame + 1, bank);
+                    if (FILE* fb = fopen(nom, "wb")) {
+                        fwrite((const void*)u.addr, 1, std::min<uint64_t>(u.size, 65536), fb);
+                        fclose(fb);
+                    }
+                }
+            }
+        }
+        if (getenv("RECOMP_GPU_PROFILE_DRAWS")) {
+            char b[160];
+            snprintf(b, sizeof b, "n %u inst %u vs %s ds %p f%d dt %d dw %d op %d rt0 %p", d.count, d.instances, vs->hash.c_str(),
+                     ds ? (void*)ds->img : nullptr, ds ? (int)ds->fmt : 0, (int)s.ds[0], (int)s.ds[1], (int)s.ds[2],
+                     rts[0] ? (void*)rts[0]->img : nullptr);
+            info = b;
+        }
         prof_end(pq, prog.label + (fs ? " [fs " + fs->hash + "]" : " [no fs, vs " + vs->hash + "]"), pass,
-                 (uint64_t)d.count * std::max(1u, (uint32_t)d.instances));
+                 (uint64_t)d.count * std::max(1u, (uint32_t)d.instances), info);
     }
     if (g.checkpoints) mark("after " + mk);
     if (watch_ring != ~0ull) {   // banque 2 vue par le GPU à l'exécution, contre son contenu à l'enregistrement
@@ -9404,7 +9535,8 @@ void tex3d_dump(uint64_t frame) {
         if (!nvn::g_tex.find_key(key, &t)) continue;
         const uint32_t d = (uint32_t)std::max(1, t.b.d);
         const uint64_t size = (uint64_t)im.w * im.h * d * im.bpu;
-        if (!size || size > (64ull << 20)) continue;
+        static const uint64_t tex3d_max = (getenv("RECOMP_TEX3D_DUMP_MAX_MB") ? strtoull(getenv("RECOMP_TEX3D_DUMP_MAX_MB"), nullptr, 10) : 64) << 20;
+        if (!size || size > tex3d_max) continue;
         Readback r{};
         if (!make_buffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &r.b, &r.m))
@@ -9902,8 +10034,11 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
     static const long taudit_every = getenv("RECOMP_TEX_AUDIT") ? atol(getenv("RECOMP_TEX_AUDIT")) : 0;
     static const long audit_from = getenv("RECOMP_TEX_AUDIT_FROM") ? atol(getenv("RECOMP_TEX_AUDIT_FROM")) : 0;
     if (taudit_every > 0 && (long)frame >= audit_from && frame % (uint64_t)taudit_every == 0) tex_audit(frame, (uint64_t)taudit_every);
-    static const long tex3d_frame = getenv("RECOMP_TEX3D_DUMP") ? atol(getenv("RECOMP_TEX3D_DUMP")) : -1;
-    if ((long)frame == tex3d_frame) tex3d_dump(frame);
+    // RECOMP_TEX3D_DUMP=every:N : toutes les N images (comparer deux parties sans connaître leurs numéros d'image)
+    static const char* t3e = getenv("RECOMP_TEX3D_DUMP");
+    static const long tex3d_every = t3e && !strncmp(t3e, "every:", 6) ? atol(t3e + 6) : 0;
+    static const long tex3d_frame = t3e && !tex3d_every ? atol(t3e) : -1;
+    if ((long)frame == tex3d_frame || (tex3d_every > 0 && frame % (uint64_t)tex3d_every == 0)) tex3d_dump(frame);
     static const long nan_every = getenv("RECOMP_NAN_SCAN") ? atol(getenv("RECOMP_NAN_SCAN")) : 0;
     if (nan_every > 0 && frame % (uint64_t)nan_every == 0) nan_scan(frame);
     // RECOMP_SNAPSHOT_CAMPAIGN=pas[,début[,fin]] (diagnostic) : un instantané tous les `pas` secondes comptées depuis
@@ -10001,6 +10136,21 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
              g.unref_bytes / 1048576.0, (unsigned long long)g.unref_reuses, g.unref_reuse_bytes / 1048576.0,
              vram_text().c_str());
     if (frame == 1 || frame % 600 == 0) HLOG("vk", "frame %llu, memory: %s", (unsigned long long)frame, ram_text().c_str());
+#ifndef _WIN32
+    if (vrai_vkAllocateMemory && frame % 600 == 0) {   // RECOMP_MEM_MAP=1 hors Windows : allocations Vulkan vivantes
+        std::lock_guard<std::mutex> lk(g_vk_suivi.m);
+        std::map<uint64_t, uint64_t> parTaille;   // Mo arrondis → nombre (mémoire du GPU)
+        for (auto& [h, e] : g_vk_suivi.vivants)
+            if (e.second == 0) parTaille[(e.first + (1u << 19)) >> 20]++;
+        std::string t;
+        for (auto& [mo, n] : parTaille) t += " " + std::to_string(mo) + "MBx" + std::to_string(n);
+        HLOG("mem", "frame %llu, Vulkan allocations: GPU %.0f MB in %llu, host-visible %.0f MB in %llu, imported %.0f MB in "
+                    "%llu; GPU by size:%s",
+             (unsigned long long)frame, g_vk_suivi.octets[0] / 1048576.0, (unsigned long long)g_vk_suivi.nombre[0],
+             g_vk_suivi.octets[1] / 1048576.0, (unsigned long long)g_vk_suivi.nombre[1], g_vk_suivi.octets[2] / 1048576.0,
+             (unsigned long long)g_vk_suivi.nombre[2], t.c_str());
+    }
+#endif
     tex_release_pending();   // sources des textures envoyées : rendues peu à peu (voir tex_release_later)
     transit_tailler();       // réserve des tampons de transit
     if (frame % 1800 == 0) tex_release_log(frame);
