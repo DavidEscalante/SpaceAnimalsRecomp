@@ -196,16 +196,18 @@ void vi_hdr_status(CPUState* ctx) {   // (bool*, HdrOutputFormat*, u16*, Display
         const char* e = getenv("RECOMP_HDR_PROBE");
         return e && sscanf(e, "%u,%u", &sonde_fmt, &sonde_nits) == 2;
     }();
+    // réglage hdr et écran HDR10 : HDR10 (format 1) à la luminosité hdr_peak ; la swapchain est alors en HDR10
+    const bool hdr = !sonde && settings().hdr && vkr::hdr_output();
     static int dits = 0;
     if (dits++ < 3)
-        HLOG("vi", "the game asks whether the display is HDR: %s", sonde ? "yes (RECOMP_HDR_PROBE)" : "no");
-    if (A(0)) *P<uint8_t>(A(0)) = sonde ? 1 : 0;
-    if (A(1)) *P<uint32_t>(A(1)) = sonde ? sonde_fmt : 0;
-    if (A(2)) *P<uint16_t>(A(2)) = sonde ? (uint16_t)sonde_nits : 0;
+        HLOG("vi", "the game asks whether the display is HDR: %s", sonde ? "yes (RECOMP_HDR_PROBE)" : hdr ? "yes (HDR10)" : "no");
+    if (A(0)) *P<uint8_t>(A(0)) = sonde || hdr ? 1 : 0;
+    if (A(1)) *P<uint32_t>(A(1)) = sonde ? sonde_fmt : hdr ? 1 : 0;
+    if (A(2)) *P<uint16_t>(A(2)) = sonde ? (uint16_t)sonde_nits : hdr ? (uint16_t)settings().hdr_peak : 0;
     R(ctx, 0);
 }
 void vi_paper_white(CPUState* ctx) {
-    if (A(0)) *P<uint16_t>(A(0)) = 203;
+    if (A(0)) *P<uint16_t>(A(0)) = (uint16_t)settings().hdr_paper_white;
     R(ctx, 0);
 }
 void vi_refresh_rate(CPUState* ctx) {   // nn::vi::RefreshRate : u32 en Hz (le moteur pré-remplit 60)

@@ -17,6 +17,7 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg);
 bool gfx_vk_extensions(std::vector<const char*>& ext);
 bool gfx_vk_surface(void* instance, void* gipa, uint64_t* surface);
 void gfx_window_pixels(int* w, int* h);
+void gfx_hdr_window();   // macOS : demande la haute luminosité (EDR) pour la fenêtre, depuis le fil principal
 #endif
 void gfx_status(const char* text);                     // état affiché dans le titre de la fenêtre (avant la 1re image)
 void gfx_count_frame(uint64_t frame);

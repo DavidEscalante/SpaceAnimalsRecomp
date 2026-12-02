@@ -363,6 +363,7 @@ void gfx_present(const float rgba[4], uint64_t frame) {
 #include "scancodes.h"
 #include "settings.h"
 #include "plat_linux.h"
+#include <dlfcn.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -760,6 +761,52 @@ bool gfx_vk_surface(void* instance, void*, uint64_t* surface) {
 #endif
     *surface = (uint64_t)s;
     return true;
+}
+
+#ifdef __APPLE__
+namespace {
+// CAMetalLayer de la fenêtre, parmi les vues du contenu (API Objective-C appelée sans compilateur Objective-C)
+void* couche_metal(void* vue, void* (*msg)(void*, void*), void* (*sel)(const char*), void* classe) {
+    void* couche = msg(vue, sel("layer"));
+    if (couche && ((signed char (*)(void*, void*, void*))msg)(couche, sel("isKindOfClass:"), classe)) return couche;
+    void* sous = msg(vue, sel("subviews"));
+    const unsigned long n = ((unsigned long (*)(void*, void*))msg)(sous, sel("count"));
+    for (unsigned long i = 0; i < n; i++) {
+        void* v = ((void* (*)(void*, void*, unsigned long))msg)(sous, sel("objectAtIndex:"), i);
+        if (void* c = couche_metal(v, msg, sel, classe)) return c;
+    }
+    return nullptr;
+}
+}  // namespace
+#endif
+
+// HDR sous macOS : MoltenVK pose wantsExtendedDynamicRangeContent depuis le fil du rendu, sans effet à l'écran (la
+// luminosité restait celle du SDR, 2026-12-02) ; reposé ici depuis le fil principal.
+void gfx_hdr_window() {
+#ifdef __APPLE__
+    SDL_RunOnMainThread([](void*) {
+        SDL_Window* win = g_win.load();
+        if (!win) return;
+        auto msg = (void* (*)(void*, void*))dlsym(RTLD_DEFAULT, "objc_msgSend");
+        auto sel = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "sel_registerName");
+        auto cls = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "objc_getClass");
+        void* nsw = SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+        if (!msg || !sel || !cls || !nsw) return;
+        void* couche = couche_metal(msg(nsw, sel("contentView")), msg, sel, cls("CAMetalLayer"));
+        if (!couche) {
+            HLOG("vk", "HDR: no Metal layer found in the window");
+            return;
+        }
+        auto vaut = (signed char (*)(void*, void*))msg;
+        auto pose = (void (*)(void*, void*, signed char))msg;
+        const int avant = vaut(couche, sel("wantsExtendedDynamicRangeContent"));
+        pose(couche, sel("setWantsExtendedDynamicRangeContent:"), 0);
+        msg(cls("CATransaction"), sel("flush"));
+        pose(couche, sel("setWantsExtendedDynamicRangeContent:"), 1);
+        msg(cls("CATransaction"), sel("flush"));
+        HLOG("vk", "HDR: extended range asked from the main thread (layer flag was %d)", avant);
+    }, nullptr, false);
+#endif
 }
 
 void gfx_window_pixels(int* w, int* h) {

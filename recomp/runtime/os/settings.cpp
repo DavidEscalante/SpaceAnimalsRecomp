@@ -431,6 +431,15 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         bool b;
         if (parse_bool(v, &b)) g_settings.fast_rendering = b;
         else HLOG("cfg", "%s: fast_rendering = '%s' invalid (true or false): ignored", src, v.c_str());
+    } else if (k == "hdr") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.hdr = b;
+        else HLOG("cfg", "%s: hdr = '%s' invalid (true or false): ignored", src, v.c_str());
+    } else if (k == "hdr_peak" || k == "hdr_paper_white") {
+        const bool pic = k == "hdr_peak";
+        const long n = atol(v.c_str()), lo = pic ? 400 : 80, hi = pic ? 10000 : 500;
+        if (n >= lo && n <= hi) (pic ? g_settings.hdr_peak : g_settings.hdr_paper_white) = (int)n;
+        else HLOG("cfg", "%s: %s = '%s' invalid (%ld to %ld nits): ignored", src, k.c_str(), v.c_str(), lo, hi);
     } else if (k == "mouse_keyboard") {
         bool b;
         if (parse_bool(v, &b)) g_settings.mouse_keyboard = b;
@@ -736,6 +745,9 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_FSR_SHARPNESS")) apply("fsr_sharpness", e, "RECOMP_FSR_SHARPNESS");
     if (const char* e = getenv("RECOMP_GPU")) apply("gpu", e, "RECOMP_GPU");
     if (const char* e = getenv("RECOMP_MOUSE_KEYBOARD")) apply("mouse_keyboard", e, "RECOMP_MOUSE_KEYBOARD");
+    if (const char* e = getenv("RECOMP_HDR")) apply("hdr", e, "RECOMP_HDR");
+    if (const char* e = getenv("RECOMP_HDR_PEAK")) apply("hdr_peak", e, "RECOMP_HDR_PEAK");
+    if (const char* e = getenv("RECOMP_HDR_PAPER_WHITE")) apply("hdr_paper_white", e, "RECOMP_HDR_PAPER_WHITE");
     if (const char* e = getenv("RECOMP_WINDOW")) apply("window_mode", e, "RECOMP_WINDOW");
     if (const char* e = getenv("RECOMP_LANGUAGE")) apply("language", e, "RECOMP_LANGUAGE");
     if (const char* e = getenv("RECOMP_VIBRATION")) apply("vibration", e, "RECOMP_VIBRATION");

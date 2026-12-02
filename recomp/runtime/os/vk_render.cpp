@@ -268,6 +268,8 @@ struct Vk {
     VkExtent2D scext{};
     std::vector<VkImage> scimgs;
     HWND hwnd = nullptr;
+    bool ext_espace_couleur = false;   // VK_EXT_swapchain_colorspace activée (réglage hdr)
+    bool hdr10 = false;                // la swapchain est en HDR10 (ST 2084)
     bool sc_stale = false;   // swapchain périmée (fenêtre réduite ou redimensionnée) : recréée à la présentation
     int last_present_w = 0, last_present_h = 0;   // journal de la mise à l'échelle de présentation
     // RECOMP_GPU_PROFILE=N : horodatages GPU de chaque dessin / calcul de l'image N, sommés par programme
@@ -717,6 +719,17 @@ bool create_swapchain(HWND hwnd, VkSwapchainKHR old = VK_NULL_HANDLE) {
         }
     }
 #endif
+    // HDR (réglage hdr) : 10 bits et ST 2084 (PQ), comme la sortie HDR du jeu, qui y est copiée telle quelle
+    g.hdr10 = false;
+    if (settings().hdr && g.ext_espace_couleur) {
+        for (auto& f : fmts)
+            if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+                sf = f;
+                g.hdr10 = true;
+                break;
+            }
+        HLOG("vk", "HDR: %s", g.hdr10 ? "HDR10 window" : "the display offers no HDR10: SDR");
+    }
 #ifdef _WIN32
     RECT rc;
     GetClientRect(hwnd, &rc);
@@ -764,6 +777,9 @@ bool create_swapchain(HWND hwnd, VkSwapchainKHR old = VK_NULL_HANDLE) {
     g.scfmt = sf.format;
     g.scext = ext;
     menu::vk::images_fenetre(g.scfmt, g.scimgs);   // menu en jeu (menu_vk.cpp) : vues des nouvelles images
+#ifndef _WIN32
+    if (g.hdr10) gfx_hdr_window();
+#endif
     {
 #ifdef _WIN32
         DEVMODEW dm{};
@@ -1069,6 +1085,16 @@ bool init(HWND hwnd) {
         std::vector<VkExtensionProperties> dispo(ni);
         vkEnumerateInstanceExtensionProperties(nullptr, &ni, dispo.data());
         dlss::extensions_instance(iext, dispo);
+    }
+    if (hwnd && settings().hdr) {   // HDR : espaces de couleur de la swapchain (HDR10 ST 2084)
+        uint32_t ni = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &ni, nullptr);
+        std::vector<VkExtensionProperties> dispo(ni);
+        vkEnumerateInstanceExtensionProperties(nullptr, &ni, dispo.data());
+        for (auto& e : dispo)
+            if (!strcmp(e.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) g.ext_espace_couleur = true;
+        if (g.ext_espace_couleur) iext.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+        else HLOG("vk", "HDR: the Vulkan driver lacks VK_EXT_swapchain_colorspace: SDR");
     }
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
@@ -5500,6 +5526,12 @@ void snapshot(Image& im, uint64_t frame, const int32_t* crop) {
 // ================================================================ interface (vk_render.h)
 bool available() { return g.ok; }
 
+bool hdr_output() {
+    std::lock_guard<std::mutex> lk(g_vk_lk);
+    ensure_init();
+    return g.ok && g.hdr10;
+}
+
 void pool_flushed(uint64_t addr, uint64_t size) {
     if (size) flush_note(addr, addr + size);
 }
@@ -9768,6 +9800,15 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
     Image* src = get_image(texkey);
     if (src) image_to_general(*src);
     dbg_tex("presented", 0, texkey);
+    if (src && settings().hdr) {   // HDR : format de l'image présentée, dit à chaque changement
+        static VkFormat vu = VK_FORMAT_UNDEFINED;
+        static int dits = 0;
+        if (src->fmt != vu && dits++ < 12) {
+            vu = src->fmt;
+            HLOG("vk", "HDR: presented image %ux%u, format %d (NVN %u), frame %llu", src->w, src->h, (int)src->fmt,
+                 src->nvnfmt, (unsigned long long)frame);
+        }
+    }
     uint32_t idx = 0;
     auto t_acq = std::chrono::steady_clock::now();
     // Swapchain périmée (fenêtre réduite, redimensionnée) : recréée dès que la fenêtre a une taille.

@@ -129,6 +129,11 @@ struct Settings {
 #else
     bool volumetric_fog = true;
 #endif
+    // HDR (hle_gfx.cpp, vk_render.cpp), adapté de la PR n° 52 (sKuhLight) : la sortie HDR10 du jeu quand l'écran la
+    // propose ; luminosité maximale de l'écran et blanc papier, en nits, donnés au jeu.
+    bool hdr = false;
+    int hdr_peak = 400;           // 400 à 10000
+    int hdr_paper_white = 203;    // 80 à 500
     // Mode souris du jeu (hle_kbm.cpp) : la manette émulée devient une paire de Joy-Con 2 (svc_hid.cpp) et la souris
     // du PC devient le capteur souris du Joy-Con 2 droit, que le jeu suit dans son mode souris. Le clavier pilote
     // toujours la manette (keys) ; les boutons de la souris appuient sur des boutons de la manette (mouse_buttons).
