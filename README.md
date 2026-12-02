@@ -1,5 +1,94 @@
 # SpaceAnimalsRecomp — StarFox Remake [recompiled]
 
+## macOS port (this fork, `macos` branch)
+
+This branch adds an experimental macOS version to [SerenityG4K](https://github.com/SerenityG4K)'s
+[SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp) 1.2.0. The recompiler and the project itself are
+their work. Like the original, the port was written with AI (Claude, through Claude Code), directed and tested by a
+human. It is not an official release, and upstreaming is being discussed in
+[#94](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues/94).
+
+**Everything below this section is the original project's README**, including its status table: it describes the Windows
+and Linux versions, not this port. No game files are included; you need your own copy, as explained below.
+
+### Tested on
+
+One computer: Intel Core i9-10900KF, AMD Radeon RX 6950 XT, macOS 15.7.5, a 3440×1440 screen, a PlayStation 4
+controller. **Apple silicon is not tested**, nor are Intel or NVIDIA graphics on macOS.
+
+### Status
+
+| Part | Status |
+|---|---|
+| Build and run | Works, from the command line; `make_app.sh` then makes a `.app` to launch the game |
+| Graphics | Vulkan through a patched MoltenVK 1.4.2 built by the port |
+| Frame rate | At 120 Hz, 3440×1440, 100% render scale: levels averaged 112 to 120 fps over 110 minutes of play (see below) |
+| Ultrawide | Works: `aspect_ratio = auto` or `21:9`; the HUD stays in the central 16:9 area |
+| Cutscene bars | Can be removed: `cutscene_bars = false` |
+| Volume | Works from the F1 menu |
+| HDR | New and experimental, off by default (see below) |
+| Launcher window and automatic updates | Not available on macOS |
+| Mouse mode, DLSS, FSR | Not available on macOS |
+
+**Frame rate in detail** (HDR off): 5.9% of the seconds in levels were under 100 fps and 0.4% under 60, with some short
+freezes. Cutscenes are less even than gameplay. These figures come from one computer.
+
+### Building on macOS
+
+macOS 14.4 or newer, [Homebrew](https://brew.sh) and Apple's command line tools. The paths below are those of Homebrew on
+an Intel Mac. **These steps have not been tried from a fresh clone on a second Mac**: please report what is missing.
+
+```bash
+xcode-select --install
+brew install llvm molten-vk vulkan-loader glslang sdl3 cmake ninja python@3.12
+python3.12 -m venv .venv
+.venv/bin/pip install zstandard lz4 capstone
+```
+
+First build the patched MoltenVK:
+
+```bash
+mkdir -p recomp/build/full
+recomp/launcher/mac/moltenvk/build_moltenvk.sh
+```
+
+Then build the game from your own copy (the code recompilation takes about 25 minutes on the i9-10900KF) and make the
+app, which goes in `~/Applications`:
+
+```bash
+export RECOMP_OUTILS_DU_PC=1 VK_DRIVER_FILES=/usr/local/etc/vulkan/icd.d/MoltenVK_icd.json
+.venv/bin/python -u recomp/launcher/preparer.py --copie "/full/path/to/your-copy.nup"
+recomp/launcher/mac/make_app.sh "/full/path/to/your-copy.nup"
+```
+
+After any change to the shaders or MoltenVK, run `preparer.py` again with `--etapes pipelines`. Without it, the next
+start compiles everything at once and the game's watchdog may close it.
+
+### Settings and saves
+
+Settings are in `recomp/build/full/recomp.ini`, created at the first start. For example:
+
+```ini
+refresh_rate = 120
+aspect_ratio = auto
+cutscene_bars = false
+hdr = true
+```
+
+Saves are in `~/Library/Application Support/SpaceAnimalsRecomp/save`.
+
+### HDR
+
+With `hdr = true` and an HDR10 screen with HDR turned on in macOS, the game renders its own HDR picture. `hdr_peak`
+(default 400 nits) and `hdr_paper_white` (default 203) can be changed. It is adapted from
+[pull request #52](https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/52) by
+[sKuhLight](https://github.com/sKuhLight).
+
+Limits: tried briefly on one 400-nit screen; frame rate only compared on the opening cutscene; the F1 menu and frame
+rate counter are not adapted to HDR.
+
+---
+
 > [!IMPORTANT]
 > **This project is made almost entirely with AI.** Nearly all of the code, tooling, reverse engineering and documentation
 > here is written by an AI (Anthropic's Claude, through Claude Code), directed, tested and reviewed by a human,
