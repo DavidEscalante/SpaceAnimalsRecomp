@@ -804,11 +804,20 @@ void gfx_count_frame(uint64_t frame) {
     {
         std::lock_guard<std::mutex> lk(g_lk);
         g_frame = frame;
+        // RECOMP_FPS_EVERY_SECOND=1 : une ligne par seconde (images par seconde et plus long écart entre deux images),
+        // pour tracer une partie entière ensuite. Coût : une comparaison par image, une ligne de journal par seconde.
+        static const bool chaque_seconde = getenv("RECOMP_FPS_EVERY_SECOND") != nullptr;
+        static auto derniere = now;
+        static double pire_ms = 0;
+        pire_ms = std::max(pire_ms, duration<double, std::milli>(now - derniere).count());
+        derniere = now;
         double dt = duration<double>(now - g_fps_t0).count();
         if (dt >= 1.0) {
             g_fps = (frame - g_fps_f0) / dt;
             g_fps_t0 = now;
             g_fps_f0 = frame;
+            if (chaque_seconde) HLOG("perf", "second %.1f fps, worst gap %.1f ms", g_fps, pire_ms);
+            pire_ms = 0;
             static int n = 0;
             if (++n % 10 == 0) HLOG("gfx", "%.1f fps (frame %llu, Vulkan)", g_fps, (unsigned long long)frame);
             char t[96];
