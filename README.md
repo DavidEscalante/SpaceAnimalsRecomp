@@ -30,7 +30,8 @@ This is not an official release. Whether it goes into the original project is be
   mission report.
 - **Fewer freezes** on new effects, with optional background shader compiling.
 - **HDR** (experimental) and optional removal of the cutscene black bars.
-- **A loading screen** with a progress bar while the shaders are prepared.
+- **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
+  as lines.
 - **An app** in your Applications folder to start the game.
 - The original's **in-game menu** (F1), with volume working on macOS.
 
@@ -126,6 +127,13 @@ The first time a material appears, the picture normally freezes while its shader
 the game keeps running, so the object or effect appears a moment later instead. Full-screen effects, 2D graphics and the
 first frames of a level are still compiled immediately.
 
+### Loading screen
+
+While the shaders are prepared, an Arwing does a slow barrel roll, drawn live as white lines. When the game is built,
+its shape (no textures) is read from your copy and saved as `recomp/build/full/loading/arwing.mesh`; this repository
+holds no model and no video. To show a film of your own instead, put it at `recomp/build/full/loading/loading.mp4`.
+On a build made before this was added, update the sources and run `preparer.py` again with `--etapes lier,pipelines`.
+
 ### HDR
 
 With `hdr = true` and an HDR10 screen with HDR turned on in macOS, the game renders its own HDR picture. `hdr_peak`
@@ -169,7 +177,8 @@ defaults:
 
 ## How the port works
 
-- `recomp/launcher/mac/`: compiler wrapper, app script, and the patch applied to MoltenVK 1.4.2.
+- `recomp/launcher/mac/`: compiler wrapper, app script, the Arwing reader, and the patch applied to MoltenVK 1.4.2.
+- `recomp/runtime/os/loading_live.cpp`: the loading screen's line drawing, in Metal.
 - `recomp/plateforme.py` and `recomp/link.py`: the macOS platform layer and link step.
 - Shader changes for AMD graphics on Metal, and render changes in `recomp/runtime/os/`.
 
@@ -183,8 +192,8 @@ How the engine itself works is described in the original project's developer not
 - This repository contains no game files, no game code (also not the C++ code the recompiler generates from it) and no
   keys. It contains no game assets either; the one exception in artwork is the header image, which is fan art made with
   AI from images of the game.
-- The game code you generate and the build made from it contain Nintendo's code. They are for your own use only:
-  don't share them, upload them or ship them.
+- The game code you generate and the build made from it contain Nintendo's code, and `arwing.mesh` is Nintendo's
+  model. They are for your own use only: don't share them, upload them or ship them.
 - Issues or pull requests that contain game files, keys, generated code or links to pirated copies will be removed.
   Piracy is not supported in any way.
 - Follow the copyright laws of your country. Dumping a game you own for personal use is legal in some countries and not

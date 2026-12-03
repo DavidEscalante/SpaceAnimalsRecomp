@@ -363,6 +363,7 @@ void gfx_present(const float rgba[4], uint64_t frame) {
 #include "scancodes.h"
 #include "settings.h"
 #include "plat_linux.h"
+#include "loading_live.h"   // macOS : Arwing de l'écran de chargement
 #include <dlfcn.h>
 
 #include <SDL3/SDL.h>
@@ -817,6 +818,9 @@ struct {
     SDL_Window* fenetre;
     void *vue, *images, *fond, *barre, *texte, *lecteur, *boucle;
     int pourcent;
+    LiveArwing* arwing;   // Arwing dessiné en direct (loading_live.cpp), à la place du film
+    void* dessin;         // son calque
+    double pixels;        // pixels par point de la fenêtre
 } g_charge;
 
 // place les calques selon la taille actuelle de la fenêtre (à la création, à chaque % et à chaque changement de taille)
@@ -835,6 +839,11 @@ void disposer_chargement() {
     oui(cls("CATransaction"), sel("setDisableActions:"), 1);
     if (g_charge.images)   // film remonté : la barre est dessous
         cadre(g_charge.images, sel("setFrame:"), {0, 0.11 * h, (double)w, (double)h});
+    if (g_charge.dessin) {   // même place que le film (carré)
+        const double c = std::min(w, h);
+        cadre(g_charge.dessin, sel("setFrame:"), {(w - c) / 2, 0.11 * h + (h - c) / 2, c, c});
+        live_arwing_size(g_charge.arwing, (int)(c * g_charge.pixels + 0.5));
+    }
     // barre et texte en bas au milieu
     const double l = 0.222 * w, x = (w - l) / 2, y = 0.065 * h, e = std::max(2.0, 0.0035 * h);
     const double corps = std::max(8.0, 0.00975 * h);
@@ -857,7 +866,9 @@ bool SDLCALL veille_chargement(void*, SDL_Event* e) {
 #endif
 
 // macOS : écran de chargement par-dessus la fenêtre pendant la préparation des shaders (noir jusqu'à 1 à 2 min) : fond noir,
-// « LOADING SHADERS » et une barre en bas au milieu et, s'il existe, un film en boucle (video, MP4) que macOS lit seul.
+// « LOADING SHADERS » et une barre en bas au milieu et, au-dessus, soit un film en boucle (video, MP4) que macOS lit
+// seul, soit, sans film, l'Arwing dessiné en traits à partir de la forme tirée de la copie du joueur (arwing.mesh, dans
+// le même dossier ; loading_live.cpp). RECOMP_LOADING_LIVE=1 : l'Arwing même quand un film existe.
 // Posé depuis le fil principal : rien du rendu du jeu n'est encore prêt. percent < 0 : barre vide. La demande en attente
 // lit toujours le dernier état voulu : un retrait ne peut pas être doublé par un affichage plus ancien.
 void gfx_loading(bool visible, int percent, const char* video) {
@@ -879,7 +890,7 @@ void gfx_loading(bool visible, int percent, const char* video) {
             std::lock_guard<std::mutex> g(lk);
             voir = voulu, pc = pourcent, chemin = film;
         }
-        auto& [fenetre, vue, images, fond, barre, texte, lecteur, boucle, pourcent_vu] = g_charge;
+        auto& [fenetre, vue, images, fond, barre, texte, lecteur, boucle, pourcent_vu, arwing, dessin, pixels] = g_charge;
         if (!voir && !vue) return;
         auto msg = (void* (*)(void*, void*))dlsym(RTLD_DEFAULT, "objc_msgSend");
         auto sel = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "sel_registerName");
@@ -906,6 +917,7 @@ void gfx_loading(bool visible, int percent, const char* video) {
         };
         if (!voir) {
             if (lecteur) msg(lecteur, sel("pause"));
+            live_arwing_destroy(arwing);   // arrête d'abord son fil
             msg(vue, sel("removeFromSuperview"));
             if (boucle) msg(boucle, sel("release"));
             if (lecteur) msg(lecteur, sel("release"));
@@ -933,7 +945,8 @@ void gfx_loading(bool visible, int percent, const char* video) {
             objet(vue, sel("setLayer:"), racine);
             oui(vue, sel("setWantsLayer:"), 1);
             ((void (*)(void*, void*, unsigned long))msg)(vue, sel("setAutoresizingMask:"), 2 | 16);   // suit la fenêtre
-            if (!chemin.empty() && access(chemin.c_str(), R_OK) == 0 &&
+            const bool film_lu = !chemin.empty() && access(chemin.c_str(), R_OK) == 0 && !getenv("RECOMP_LOADING_LIVE");
+            if (film_lu &&
                 dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_NOW)) {
                 void* url = avec(cls("NSURL"), sel("fileURLWithPath:"), chaine(chemin.c_str()));
                 void* element = avec(cls("AVPlayerItem"), sel("playerItemWithURL:"), url);
@@ -946,6 +959,13 @@ void gfx_loading(bool visible, int percent, const char* video) {
                 objet(racine, sel("addSublayer:"), images);
                 msg(lecteur, sel("play"));
                 HLOG("vk", "loading screen: film shown");
+            }
+            if (!images && !chemin.empty()) {
+                arwing = live_arwing_create(chemin.substr(0, chemin.rfind('/') + 1) + "arwing.mesh");
+                if (arwing && (dessin = live_arwing_layer(arwing))) {
+                    objet(racine, sel("addSublayer:"), dessin);
+                    HLOG("vk", "loading screen: Arwing drawn live");
+                }
             }
             const Cadre rien{0, 0, 0, 0};   // places données par disposer_chargement
             fond = calque(rien, couleur(40, 40, 42));
@@ -960,12 +980,14 @@ void gfx_loading(bool visible, int percent, const char* video) {
             objet(racine, sel("addSublayer:"), texte);
             objet(msg(nsw, sel("contentView")), sel("addSubview:"), vue);
             fenetre = win;
+            pixels = ((double (*)(void*, void*))msg)(nsw, sel("backingScaleFactor"));
             SDL_AddEventWatch(veille_chargement, nullptr);
             HLOG("vk", "loading screen shown on the window");
         }
         msg(cls("CATransaction"), sel("commit"));
         pourcent_vu = pc;
         disposer_chargement();
+        if (dessin) live_arwing_start(arwing);   // sans effet s'il dessine déjà
     }, nullptr, false);
 #else
     (void)visible, (void)percent, (void)video;

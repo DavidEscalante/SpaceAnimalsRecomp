@@ -829,9 +829,23 @@ def extraire_icone(copie):
         os.remove(chemin_jpg)
 
 
+def extraire_arwing(copie):
+    """macOS : forme de l'Arwing (sans textures), tirée de la copie du joueur pour l'écran de chargement
+    (launcher/mac/arwing_mesh.py → build/full/loading/arwing.mesh). Elle reste sur le Mac du joueur."""
+    try:
+        sys.path.insert(0, os.path.join(RECOMP, "launcher", "mac"))
+        import arwing_mesh  # noqa: E402
+        arwing_mesh.extract(copie.chemin, os.path.join(FULL, "loading", "arwing.mesh"))
+        dire("loading screen: Arwing shape saved (loading/arwing.mesh)")
+    except Exception as e:  # noqa: BLE001   (sans elle, l'écran garde sa seule barre)
+        dire(f"loading screen: Arwing shape not read: {e}")
+
+
 def e_lier(copie, a):
     dire("@progres 0.1")
     extraire_icone(copie)
+    if plateforme.MAC:
+        extraire_arwing(copie)
     dire("@progres 0.2")
     lancer([sys.executable, "-X", "utf8", os.path.join(RECOMP, "link.py")], RECOMP)
     if not os.path.exists(JEU):

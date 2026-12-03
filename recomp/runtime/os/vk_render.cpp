@@ -6054,7 +6054,8 @@ void pipelines_prechauffer();
 // Préparation des shaders avant la 1re image : écran noir de 5 à 100 s sous macOS. Tant que cet objet existe, un fil donne
 // l'avancement à l'écran de chargement (gfx_loading), après 1 s seulement. L'avancement de la lecture de pipelines.cache
 // vient du MoltenVK du jeu (recompPipelineCachePercent, heap_residency.patch) ; sans lui, la barre reste vide.
-// Le film de l'écran, facultatif, est lu dans loading/loading.mp4 à côté du jeu (fait par le joueur : non distribué).
+// Le film de l'écran, facultatif, est lu dans loading/loading.mp4 à côté du jeu (fait par le joueur : non distribué) ;
+// sans film, loading/arwing.mesh (tiré de la copie du joueur) est dessiné en direct.
 std::string film_chargement() { return exe_dir() + "loading/loading.mp4"; }
 struct AvancementEcran {
     std::atomic<bool> fini{false};
