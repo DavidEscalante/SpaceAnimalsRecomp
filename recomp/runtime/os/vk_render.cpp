@@ -6064,7 +6064,11 @@ void ensure_init() {
         HLOG("vk", "Vulkan initialization failed: GDI presentation");
         return;
     }
-    pcache_open();
+    {   // Lu avant la première image : sous MoltenVK, un gros cache dont Metal n'a pas encore les shaders prend plus que
+        // le délai du chien de garde du moteur (macOS, 2026-12-02 : écran noir puis arrêt, « pipeline cache: loaded » jamais écrit).
+        Blocage bl;
+        pcache_open();
+    }
     pipelines_prechauffer();   // pipelines vus aux parties précédentes, préparés en arrière-plan
     if (const char* e = getenv("RECOMP_STALL_TEST")) {   // essai : blocage simulé de n secondes, comme une longue compilation
         Blocage bl;
