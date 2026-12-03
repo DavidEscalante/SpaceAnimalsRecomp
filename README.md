@@ -45,8 +45,10 @@ PlayStation 4 controller.
 
 All figures come from the computer above, at 3440×1440, 100% render scale, a 120 Hz setting and HDR off.
 
-- **Normal play:** levels averaged 112 to 120 fps over 110 minutes, with 5.9% of seconds under 100 fps and 0.4% under
-  60, and some short freezes. Cutscenes are less even than gameplay.
+- **Normal play:** levels averaged 109 to 120 fps over 127 minutes (116.8 overall), with 5.9% of seconds under 100 fps
+  and 0.4% under 60, and some freezes, the longest 8.6 s. Cutscenes are less even than gameplay. These sessions predate
+  background shader compiling. Per level and per session, with the raw readings:
+  [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - **Challenge mode:** 12 maps played unattended (invincible, one-hit bosses) averaged 115.7 to 118.9 fps, except
   Venom 2 at 109.7, whose slowest parts are cutscenes. No freeze lasted more than half a second; most shaders were
   already compiled. Macbeth was only measured on its opening.
