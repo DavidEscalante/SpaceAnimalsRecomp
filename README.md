@@ -28,7 +28,8 @@ This is not an official release. Whether it goes into the original project is be
 - **Up to 120 fps** at the screen's own resolution (3440×1440 tested), with no upscaler.
 - **Ultrawide:** a full-width picture, an optional flight HUD at the screen edges, and a centred loading screen and
   mission report.
-- **Fewer freezes** on new effects, with optional background shader compiling.
+- **Fewer freezes** on new effects: shaders recorded in play are prepared when the game is built, and others can be
+  compiled in the background (optional).
 - **HDR** (experimental) and optional removal of the cutscene black bars.
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
   as lines.
@@ -56,6 +57,9 @@ All figures come from the computer above, at 3440×1440, 100% render scale, a 12
 - **First time something appears:** its shader has to be compiled. With `async_shaders = true`, on the first 4 minutes
   of Sector Y with every shader treated as new (measured once with each setting), time frozen went from 79 s to 13 s
   and freezes over a second from 18 to 4.
+- **With the shipped shader list:** the same stretch, again with nothing saved by macOS and with the list prepared before
+  entering the level (`async_shaders` off), had 1 s frozen in all and no freeze over 0.2 s, against 79 s without it. One
+  run each. The level was already in the list, so this is the best case.
 
 ## What you need
 
@@ -95,6 +99,9 @@ export RECOMP_OUTILS_DU_PC=1 VK_DRIVER_FILES=/usr/local/etc/vulkan/icd.d/MoltenV
 recomp/launcher/mac/make_app.sh "/full/path/to/your-copy.nup"
 ```
 
+The build also prepares the shader combinations in `recomp/launcher/mac/pipelines_seen.bin`, recorded in play on the
+computer above (shader fingerprints and drawing settings, no game code). This took about 4½ minutes there.
+
 The first start can take a few minutes while macOS compiles the shaders; the loading screen shows how far it is.
 
 After any change to the shaders or MoltenVK, run `preparer.py` again with `--etapes pipelines`. Without it, the next
@@ -123,7 +130,8 @@ out in 16:9 from the left edge, are always centred.
 
 ### Background shader compiling
 
-The first time a material appears, the picture normally freezes while its shader compiles. With `async_shaders = true`
+The first time a material appears, the picture normally freezes while its shader compiles. What the shipped list holds is
+prepared in advance, and your own game adds to it as you play. For the rest, with `async_shaders = true`
 the game keeps running, so the object or effect appears a moment later instead. Full-screen effects, 2D graphics and the
 first frames of a level are still compiled immediately.
 
@@ -172,6 +180,8 @@ defaults:
 - Some backgrounds are still made for 16:9: in the Corneria intro, sky shows at the sides of the picture.
 - The ultrawide changes were checked on the Challenge mode maps unlocked on the test save; co-op, the pause menu and
   underwater levels were not checked.
+- The shader list covers the places played on one Mac, with HDR off; other places, and probably HDR, still compile shaders
+  the first time.
 - Background shader compiling: how noticeable the late appearance is has not been judged over long play.
 - HDR was tried briefly on one 400-nit screen; the F1 menu and frame rate counter are not adapted to it.
 
@@ -179,6 +189,7 @@ defaults:
 
 - `recomp/launcher/mac/`: compiler wrapper, app script, the Arwing reader, and the patch applied to MoltenVK 1.4.2.
 - `recomp/runtime/os/loading_live.cpp`: the loading screen's line drawing, in Metal.
+- `recomp/launcher/mac/pipelines_seen.bin`: the shader list prepared when the game is built.
 - `recomp/plateforme.py` and `recomp/link.py`: the macOS platform layer and link step.
 - Shader changes for AMD graphics on Metal, and render changes in `recomp/runtime/os/`.
 

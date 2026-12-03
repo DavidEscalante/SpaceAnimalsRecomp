@@ -6469,7 +6469,10 @@ int precompile_superviseur() {
     return 2;
 }
 
+int precompile_liste();   // plus bas, avec la liste des pipelines vus en jeu
+
 int precompile() {
+    if (getenv("RECOMP_PRECOMPILE_LISTE")) return precompile_liste();
     if (getenv("RECOMP_PRECOMPILE_ENFANT")) return precompile_travail();
     return precompile_superviseur();
 }
@@ -8067,79 +8070,134 @@ void pipeline_enregistrer(const PipeKey& key, const ShaderMod* vs, const ShaderM
     fwrite(&r, sizeof r, 1, g_pipes_vus_f);
     fflush(g_pipes_vus_f);
 }
+// Lecture du fichier : les enregistrements distincts, dans l'ordre
+std::vector<PipeEnreg> pipelines_vus_lire() {
+    std::vector<PipeEnreg> recs;
+    FILE* f = fopen(pipes_vus_path().c_str(), "rb");
+    if (!f) return recs;
+    PipeVusEntete e{};
+    const bool ok = fread(&e, sizeof e, 1, f) == 1 && e.magie == PIPE_VUS_MAGIE && e.version == 1 &&
+                    e.taille_cle == sizeof(PipeKey);
+    PipeEnreg r;
+    while (ok && fread(&r, sizeof r, 1, f) == 1) {
+        const uint64_t h = hash_bloc((const uint8_t*)&r, sizeof r);
+        std::lock_guard<std::mutex> lk(g_pipes_vus_mx);
+        if (g_pipes_vus.insert(h).second) recs.push_back(r);
+    }
+    fclose(f);
+    if (!ok) {   // autre version de l'exécutable : fichier recommencé
+        HLOG("vk", "pipelines_vus.bin from another build: started over");
+        remove(pipes_vus_path().c_str());
+        recs.clear();
+    }
+    return recs;
+}
+
+// Création des pipelines de la liste sur `nfils` fils ; rend quand tout est fait. `avance` (facultatif) : nombre traité,
+// depuis n'importe lequel des fils.
+struct PipeBilan {
+    size_t faits, deja, manques;
+};
+PipeBilan pipelines_preparer(const std::vector<PipeEnreg>& recs, int nfils, const std::function<void(size_t)>& avance) {
+    std::atomic<size_t> suivant{0}, traites{0}, faits{0}, deja{0}, manques{0};
+    auto un = [&](const PipeEnreg& r) {
+        ShaderMod *vs = nullptr, *fs = nullptr;
+        PipeKey k = r.key;
+        uint64_t kh = 0;
+        {
+            std::lock_guard<std::mutex> lk(g_vk_lk);
+            vs = get_shader(std::string(r.vs, strnlen(r.vs, sizeof r.vs)));
+            if (r.fs[0]) fs = get_shader(std::string(r.fs, strnlen(r.fs, sizeof r.fs)));
+            if (!vs || vs->model != 0 || (r.fs[0] && !fs)) {
+                manques++;
+                return;
+            }
+            k.vs = (uint64_t)vs->mod;
+            k.fs = fs ? (uint64_t)fs->mod : 0;
+            kh = hash_bloc((const uint8_t*)&k, sizeof k);
+            if (g.pipelines.count(kh)) {
+                deja++;
+                return;
+            }
+        }
+        VkPipeline p = creer_pipeline_graphique(k, vs, fs, r.nrt, "prewarm", false);
+        if (!p) return;
+        std::lock_guard<std::mutex> lk(g_vk_lk);
+        if (!g.pipelines.count(kh)) {
+            g.pipelines[kh] = p;
+            g.pc_dirty++;
+            faits++;
+        } else {
+            vkDestroyPipeline(g.dev, p, nullptr);   // créé entre-temps par le dessin
+            deja++;
+        }
+    };
+    auto travail = [&] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        for (size_t i; (i = suivant++) < recs.size();) {
+            un(recs[i]);
+            const size_t fait = ++traites;
+            if (avance) avance(fait);
+        }
+    };
+    std::vector<std::thread> fils;
+    for (int n = 0; n < nfils; n++) fils.emplace_back(travail);
+    for (auto& t : fils) t.join();
+    return {faits.load(), deja.load(), manques.load()};
+}
+
 // Au démarrage (ensure_init) : lecture du fichier et préparation en arrière-plan
 void pipelines_prechauffer() {
     if (!prechauffe_actif()) return;
-    std::vector<PipeEnreg> recs;
-    {
-        FILE* f = fopen(pipes_vus_path().c_str(), "rb");
-        if (!f) return;
-        PipeVusEntete e{};
-        const bool ok = fread(&e, sizeof e, 1, f) == 1 && e.magie == PIPE_VUS_MAGIE && e.version == 1 &&
-                        e.taille_cle == sizeof(PipeKey);
-        PipeEnreg r;
-        while (ok && fread(&r, sizeof r, 1, f) == 1) {
-            const uint64_t h = hash_bloc((const uint8_t*)&r, sizeof r);
-            std::lock_guard<std::mutex> lk(g_pipes_vus_mx);
-            if (g_pipes_vus.insert(h).second) recs.push_back(r);
-        }
-        fclose(f);
-        if (!ok) {   // autre version de l'exécutable : fichier recommencé
-            HLOG("vk", "pipelines_vus.bin from another build: started over");
-            remove(pipes_vus_path().c_str());
-            return;
-        }
-    }
+    std::vector<PipeEnreg> recs = pipelines_vus_lire();
     if (recs.empty()) return;
     HLOG("vk", "pipelines: preparing %zu pipelines seen in earlier games, in the background", recs.size());
     auto partage = std::make_shared<std::vector<PipeEnreg>>(std::move(recs));
     std::thread([partage] {
         const auto t0 = std::chrono::steady_clock::now();
-        std::atomic<size_t> suivant{0}, faits{0}, deja{0}, manques{0};
-        auto travail = [&] {
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-            for (size_t i; (i = suivant++) < partage->size();) {
-                const PipeEnreg& r = (*partage)[i];
-                ShaderMod *vs = nullptr, *fs = nullptr;
-                PipeKey k = r.key;
-                uint64_t kh = 0;
-                {
-                    std::lock_guard<std::mutex> lk(g_vk_lk);
-                    vs = get_shader(std::string(r.vs, strnlen(r.vs, sizeof r.vs)));
-                    if (r.fs[0]) fs = get_shader(std::string(r.fs, strnlen(r.fs, sizeof r.fs)));
-                    if (!vs || vs->model != 0 || (r.fs[0] && !fs)) {
-                        manques++;
-                        continue;
-                    }
-                    k.vs = (uint64_t)vs->mod;
-                    k.fs = fs ? (uint64_t)fs->mod : 0;
-                    kh = hash_bloc((const uint8_t*)&k, sizeof k);
-                    if (g.pipelines.count(kh)) {
-                        deja++;
-                        continue;
-                    }
-                }
-                VkPipeline p = creer_pipeline_graphique(k, vs, fs, r.nrt, "prewarm", false);
-                if (!p) continue;
-                std::lock_guard<std::mutex> lk(g_vk_lk);
-                if (!g.pipelines.count(kh)) {
-                    g.pipelines[kh] = p;
-                    g.pc_dirty++;
-                    faits++;
-                } else {
-                    vkDestroyPipeline(g.dev, p, nullptr);   // créé entre-temps par le dessin
-                    deja++;
-                }
-            }
-        };
-        std::vector<std::thread> fils;
-        for (int n = 0; n < 3; n++) fils.emplace_back(travail);
-        for (auto& t : fils) t.join();
+        const PipeBilan b = pipelines_preparer(*partage, 3, nullptr);
         HLOG("vk", "pipelines prepared in the background: %zu new, %zu already made by the game, %zu without their shaders, "
                    "in %.1f s",
-             faits.load(), deja.load(), manques.load(),
-             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+             b.faits, b.deja, b.manques, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }).detach();
+}
+
+// recomp_main --precompile avec RECOMP_PRECOMPILE_LISTE=1 (launcher/preparer.py, après les shaders) : les pipelines de
+// la liste, sans fenêtre, pour que macOS les ait déjà compilés quand le jeu démarre. Facultatif : un échec ne gêne
+// que les premières apparitions en jeu. RECOMP_PRECOMPILE_LISTE_FILS : nombre de fils (3, comme au démarrage du jeu).
+int precompile_liste() {
+    auto dire = [](const char* f, auto... a) {
+        printf(f, a...);
+        fflush(stdout);
+    };
+    if (!init(nullptr)) {
+        dire("@erreur Vulkan 1.3 unavailable\n");
+        return 1;
+    }
+    if (!prechauffe_actif()) return 0;
+    pcache_open();
+    const std::vector<PipeEnreg> recs = pipelines_vus_lire();
+    if (recs.empty()) return 0;
+    int nfils = 3;
+    if (const char* e = getenv("RECOMP_PRECOMPILE_LISTE_FILS")) nfils = std::max(1, std::min(atoi(e), 32));
+    dire("@info %zu pipelines seen in play: preparing them\n", recs.size());
+    const auto t0 = std::chrono::steady_clock::now();
+    std::mutex mx;
+    int dernier = -1;
+    const PipeBilan b = pipelines_preparer(recs, nfils, [&](size_t k) {
+        const int pm = (int)(k * 1000 / recs.size());
+        std::lock_guard<std::mutex> lk(mx);
+        if (pm <= dernier) return;
+        dernier = pm;
+        dire("@progres %.3f\n", pm / 1000.0);
+    });
+    if (!pcache_write()) {
+        dire("@erreur pipeline cache not written\n");
+        return 1;
+    }
+    dire("@info %zu pipelines prepared, %zu without their shaders, in %.0f s\n", b.faits, b.manques,
+         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return 0;
 }
 
 // ---- pipelines compilés en arrière-plan (async_shaders)

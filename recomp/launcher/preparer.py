@@ -920,6 +920,50 @@ def e_pipelines(copie, a):
         if compter(os.path.join(FULL, "shader_cache"), "*.spv") != avant:
             dire("@info " + "game shaders")
             lancer([exe, "--precompile"], FULL, analyse)
+    if plateforme.MAC:
+        preparer_liste(exe, analyse)
+
+
+def liste_ajouter(donnee, locale):
+    """Ajoute à la liste locale (pipelines_vus.bin) les enregistrements de la liste fournie qui lui manquent. Format
+    (vk_render.cpp) : en-tête de 16 octets (« SFPV », version, taille de la clé, 0), puis des enregistrements de
+    56 octets + la clé. Rend le nombre ajouté."""
+    def lire(chemin):
+        d = open(chemin, "rb").read()
+        magie, version, cle, _ = struct.unpack_from("<4I", d, 0)
+        if magie != 0x56504653 or version != 1:
+            raise ValueError(f"{chemin}: not a pipeline list")
+        n = 56 + cle
+        return d[:16], [d[i:i + n] for i in range(16, len(d) - n + 1, n)]
+
+    entete, fournis = lire(donnee)
+    deja = []
+    if os.path.exists(locale):
+        e, deja = lire(locale)
+        if e != entete:   # liste du jeu d'une autre forme : la sienne est gardée
+            return 0
+    connus = set(deja)
+    ajoutes = [r for r in fournis if r not in connus]
+    if ajoutes:
+        os.makedirs(os.path.dirname(locale), exist_ok=True)
+        with open(locale + ".part", "wb") as f:
+            f.write(entete + b"".join(deja + ajoutes))
+        os.replace(locale + ".part", locale)
+    return len(ajoutes)
+
+
+def preparer_liste(exe, analyse):
+    """macOS : les pipelines vus en jeu (liste fournie avec les sources, plus celle de ce Mac) compilés d'avance, sans
+    fenêtre : sans bibliothèques de pipelines (MoltenVK), chacun figerait sinon l'image à sa première apparition.
+    La liste ne contient que des empreintes de shaders et des réglages de dessin. Un échec n'arrête pas la construction."""
+    try:
+        n = liste_ajouter(os.path.join(RECOMP, "launcher", "mac", "pipelines_seen.bin"),
+                          os.path.join(FULL, "pipelines_vus.bin"))
+        if n:
+            dire(f"pipelines: {n} added from the list shipped with the sources")
+        lancer([exe, "--precompile"], FULL, analyse, env=dict(outils_env(), RECOMP_PRECOMPILE_LISTE="1"))
+    except Exception as e:  # noqa: BLE001
+        dire(f"pipelines seen in play not prepared: {e}")
 
 
 def releve_cle():
