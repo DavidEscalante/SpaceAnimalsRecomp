@@ -721,7 +721,7 @@ bool create_swapchain(HWND hwnd, VkSwapchainKHR old = VK_NULL_HANDLE) {
 #endif
     // HDR (réglage hdr) : 10 bits et ST 2084 (PQ), comme la sortie HDR du jeu, qui y est copiée telle quelle
     g.hdr10 = false;
-    if (settings().hdr && g.ext_espace_couleur) {
+    if (gfx_hdr_wanted() && g.ext_espace_couleur) {
         for (auto& f : fmts)
             if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
                 sf = f;
@@ -1086,7 +1086,7 @@ bool init(HWND hwnd) {
         vkEnumerateInstanceExtensionProperties(nullptr, &ni, dispo.data());
         dlss::extensions_instance(iext, dispo);
     }
-    if (hwnd && settings().hdr) {   // HDR : espaces de couleur de la swapchain (HDR10 ST 2084)
+    if (hwnd && gfx_hdr_wanted()) {   // HDR : espaces de couleur de la swapchain (HDR10 ST 2084)
         uint32_t ni = 0;
         vkEnumerateInstanceExtensionProperties(nullptr, &ni, nullptr);
         std::vector<VkExtensionProperties> dispo(ni);
@@ -10068,7 +10068,7 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
     Image* src = get_image(texkey);
     if (src) image_to_general(*src);
     dbg_tex("presented", 0, texkey);
-    if (src && settings().hdr) {   // HDR : format de l'image présentée, dit à chaque changement
+    if (src && gfx_hdr_wanted()) {   // HDR : format de l'image présentée, dit à chaque changement
         static VkFormat vu = VK_FORMAT_UNDEFINED;
         static int dits = 0;
         if (src->fmt != vu && dits++ < 12) {

@@ -56,6 +56,10 @@ hud_edges = false
 ; Experimental. true: new shaders compile in the background; no freeze, the object appears a moment later.
 async_shaders = false
 
+; HDR (expérimental). auto : sous macOS, quand l'écran est en HDR au lancement. true ou false pour l'imposer.
+; HDR (experimental). auto: on macOS, when the screen is in HDR at start. true or false to force it.
+hdr = auto
+
 ; Rendu interne à la résolution de sortie (true),
 ; ou à 50 % puis agrandi comme sur la console (false).
 native_resolution = true
@@ -449,8 +453,9 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         else HLOG("cfg", "%s: fast_rendering = '%s' invalid (true or false): ignored", src, v.c_str());
     } else if (k == "hdr") {
         bool b;
-        if (parse_bool(v, &b)) g_settings.hdr = b;
-        else HLOG("cfg", "%s: hdr = '%s' invalid (true or false): ignored", src, v.c_str());
+        if (lower(trim(v)) == "auto") g_settings.hdr = Settings::HDR_AUTO;
+        else if (parse_bool(v, &b)) g_settings.hdr = b ? Settings::HDR_OUI : Settings::HDR_NON;
+        else HLOG("cfg", "%s: hdr = '%s' invalid (auto, true or false): ignored", src, v.c_str());
     } else if (k == "hdr_peak" || k == "hdr_paper_white") {
         const bool pic = k == "hdr_peak";
         const long n = atol(v.c_str()), lo = pic ? 400 : 80, hi = pic ? 10000 : 500;

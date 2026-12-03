@@ -18,10 +18,13 @@
 #include "menu.h"
 #include "menu_ui.h"
 #include "menu_vk.h"
+#include "settings.h"
 
 #include "backends/imgui_impl_vulkan.h"
 
 #include <chrono>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -505,6 +508,43 @@ bool debut(uint32_t w, uint32_t h) {
     return true;
 }
 
+// Fenêtre HDR10 (BT.2020, courbe PQ) : les couleurs du menu, écrites en sRGB, y seraient éblouissantes. Les sommets
+// sont convertis, le blanc du menu au « blanc papier » du réglage. (Les parties transparentes se mélangent en PQ :
+// à peu près seulement.)
+void couleurs_hdr(ImDrawData* dd) {
+    const float blanc = settings().hdr_paper_white / 10000.0f;
+    static float lin[256];
+    static bool pret = false;
+    if (!pret) {
+        for (int i = 0; i < 256; i++) {
+            const float c = i / 255.0f;
+            lin[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+        pret = true;
+    }
+    auto pq = [blanc](float l) {
+        const float p = std::pow(std::max(l * blanc, 0.0f), 0.1593017578f);
+        const float v = std::pow((0.8359375f + 18.8515625f * p) / (1.0f + 18.6875f * p), 78.84375f);
+        return (ImU32)std::min(255.0f, v * 255.0f + 0.5f);
+    };
+    for (ImDrawList* liste : dd->CmdLists) {
+        ImU32 avant = 0, apres = 0;
+        bool vu = false;
+        for (ImDrawVert& v : liste->VtxBuffer) {
+            if (!vu || v.col != avant) {
+                avant = v.col, vu = true;
+                const float r = lin[(avant >> IM_COL32_R_SHIFT) & 255], g = lin[(avant >> IM_COL32_G_SHIFT) & 255],
+                            b = lin[(avant >> IM_COL32_B_SHIFT) & 255];
+                apres = (avant & IM_COL32_A_MASK) |
+                        pq(0.6274f * r + 0.3293f * g + 0.0433f * b) << IM_COL32_R_SHIFT |
+                        pq(0.0691f * r + 0.9195f * g + 0.0114f * b) << IM_COL32_G_SHIFT |
+                        pq(0.0164f * r + 0.0880f * g + 0.8956f * b) << IM_COL32_B_SHIFT;
+            }
+            v.col = apres;
+        }
+    }
+}
+
 // Le dessin de l'image dans `cb`, par-dessus l'image de fenêtre (TRANSFER_DST_OPTIMAL avant et après) : les textures
 // nouvelles d'abord, puis une passe de rendu
 void enregistrer(VkCommandBuffer cb, VkImage image, VkImageView vue, uint32_t w, uint32_t h) {
@@ -539,6 +579,11 @@ void enregistrer(VkCommandBuffer cb, VkImage image, VkImageView vue, uint32_t w,
     ri.layerCount = 1;
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &ca;
+#ifdef __APPLE__
+    // d'après le format de l'image : vkr::hdr_output() prend le verrou du rendu, que la présentation tient déjà ici
+    // (interblocage au premier essai, 2026-12-03). En SDR, la fenêtre est en 8 bits.
+    if (g_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) couleurs_hdr(dd);
+#endif
     vkCmdBeginRendering(cb, &ri);
     ImGui_ImplVulkan_RenderDrawData(dd, cb);
     vkCmdEndRendering(cb);

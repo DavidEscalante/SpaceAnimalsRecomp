@@ -30,7 +30,8 @@ This is not an official release. Whether it goes into the original project is be
   mission report.
 - **Fewer freezes** on new effects: shaders recorded in play are prepared when the game is built, and others can be
   compiled in the background (optional).
-- **HDR** (experimental) and optional removal of the cutscene black bars.
+- **HDR** (experimental), switched on by itself when the screen is in HDR, and optional removal of the cutscene black
+  bars.
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
   as lines.
 - **An app** in your Applications folder to start the game.
@@ -119,7 +120,7 @@ for the common ones. The settings below, which matter most on this port, are edi
 | `hud_edges = true` | Flight HUD out to the edges on a wider screen | `false` |
 | `cutscene_bars = false` | Remove the black bars in cutscenes | `true` |
 | `async_shaders = true` | Compile new shaders in the background | `false` |
-| `hdr = true` | HDR picture on an HDR screen | `false` |
+| `hdr = auto` | HDR picture when the screen is in HDR (`auto`, `true`, `false`); also in the F1 menu | `auto` |
 
 ### Ultrawide
 
@@ -144,8 +145,9 @@ On a build made before this was added, update the sources and run `preparer.py` 
 
 ### HDR
 
-With `hdr = true` and an HDR10 screen with HDR turned on in macOS, the game renders its own HDR picture. `hdr_peak`
-(default 400 nits) and `hdr_paper_white` (default 203) can be changed. It is adapted from
+With an HDR screen and HDR turned on in macOS, the game renders its own HDR picture. The default, `hdr = auto`, checks
+the screen when the game starts; **F1 → Graphics → HDR** chooses Auto, On or Off, from the next start. `hdr_peak`
+(default 400 nits) and `hdr_paper_white` (default 203) are changed in the file. It is adapted from
 [pull request #52](https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/52) by
 [sKuhLight](https://github.com/sKuhLight).
 
@@ -183,7 +185,9 @@ defaults:
 - The shader list covers the places played on one Mac, with HDR off; other places, and probably HDR, still compile shaders
   the first time.
 - Background shader compiling: how noticeable the late appearance is has not been judged over long play.
-- HDR was tried briefly on one 400-nit screen; the F1 menu and frame rate counter are not adapted to it.
+- HDR was tried on one 400-nit screen. The screen is only checked at start: turning HDR on or off in macOS, or moving
+  the window to another screen, takes effect at the next start. See-through parts of the menu are blended only
+  approximately.
 
 ## How the port works
 

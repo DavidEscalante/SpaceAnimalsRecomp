@@ -197,7 +197,7 @@ void vi_hdr_status(CPUState* ctx) {   // (bool*, HdrOutputFormat*, u16*, Display
         return e && sscanf(e, "%u,%u", &sonde_fmt, &sonde_nits) == 2;
     }();
     // réglage hdr et écran HDR10 : HDR10 (format 1) à la luminosité hdr_peak ; la swapchain est alors en HDR10
-    const bool hdr = !sonde && settings().hdr && vkr::hdr_output();
+    const bool hdr = !sonde && gfx_hdr_wanted() && vkr::hdr_output();
     static int dits = 0;
     if (dits++ < 3)
         HLOG("vi", "the game asks whether the display is HDR: %s", sonde ? "yes (RECOMP_HDR_PROBE)" : hdr ? "yes (HDR10)" : "no");

@@ -67,6 +67,9 @@ const Texte TEXTES[] = {
     {"cadence", "Cadence régulière", "Frame pacing"},
     {"cadence_aide", "Chaque image est montrée à un instant fixe, pour un défilement régulier. À désactiver si l'image saccade.",
      "Each frame is shown at a fixed instant, for smooth scrolling. Turn it off if the picture stutters."},
+    {"hdr", "HDR", "HDR"},
+    {"hdr_aide", "Expérimental. Auto : activé quand l'écran est en HDR au lancement.",
+     "Experimental. Auto: on when the screen is in HDR at start."},
     {"brouillard", "Brouillard", "Fog"},
     {"brouillard_aide", "Brouillard volumétrique du jeu. Désactivé : bien plus rapide sur une petite carte graphique (Steam Deck).",
      "The game's volumetric fog. Off: much faster on a small graphics card (Steam Deck)."},
@@ -281,6 +284,7 @@ struct Choix {
     int cadence = 1;       // cadence régulière (frame_pacing)
     int brouillard = 1;    // brouillard volumétrique (volumetric_fog ; ligne montrée sous Linux, comme dans le launcher)
     int souris_vitesse = 100;   // mode souris : vitesse en % (mouse_speed)
+    int hdr = 0;           // Settings::hdr (ligne montrée sous macOS)
 };
 constexpr int kResolutions[] = {0, 720, 1080, 1440, 2160};
 constexpr int kCadences[] = {60, 90, 120};
@@ -322,6 +326,7 @@ Choix choix_de(const Settings& s) {
     c.cadence = s.frame_pacing;
     c.brouillard = s.volumetric_fog;
     c.souris_vitesse = std::clamp(s.mouse_speed, 10, 1000);
+    c.hdr = std::clamp(s.hdr, 0, 2);
     return c;
 }
 void vers(const Choix& c, Settings& s) {
@@ -343,6 +348,7 @@ void vers(const Choix& c, Settings& s) {
     s.volumetric_fog = c.brouillard != 0;
     s.volume = c.volume;
     s.mouse_speed = c.souris_vitesse;
+    s.hdr = c.hdr;
 }
 
 // ---- textes des valeurs ----
@@ -376,6 +382,7 @@ std::string tx_langue(int v) {
     return T((std::string("l_") + kLanguages[v - 1]).c_str());
 }
 std::string tx_oui_non(int v) { return T(v ? "oui" : "non"); }
+std::string tx_hdr(int v) { return T(v == Settings::HDR_OUI ? "oui" : v == Settings::HDR_NON ? "non" : "auto"); }
 std::string tx_taille(int v) { return T(v == 0 ? "taille_1" : v == 2 ? "taille_3" : "taille_2"); }
 
 // ---- réglages qui valent tout de suite ----
@@ -421,6 +428,9 @@ void lignes_init() {
     choix(V_GRAPHISMES, "res", &Choix::resolution, 4, tx_res, true, "resolution");
     choix(V_GRAPHISMES, "hz", &Choix::hz, 2, tx_hz, true, "refresh_rate");
     choix(V_GRAPHISMES, "cadence", &Choix::cadence, 1, tx_oui_non, false, "frame_pacing", ap_cadence);
+#ifdef __APPLE__
+    choix(V_GRAPHISMES, "hdr", &Choix::hdr, 2, tx_hdr, true, "hdr");
+#endif
     choix(V_GRAPHISMES, "echelle", &Choix::echelle, 3, tx_echelle, true, "render_scale");
     choix(V_GRAPHISMES, "dlss", &Choix::dlss, 5, tx_dlss, true, "dlss");
     choix(V_GRAPHISMES, "dlss_modele", &Choix::dlss_modele, 1, tx_dlss_modele, true, "dlss_model");

@@ -37,6 +37,7 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
         {"aspect_ratio", s.aspect_w <= 0 || s.aspect_h <= 0 ? std::string("auto")
                                                             : std::to_string(s.aspect_w) + ":" + std::to_string(s.aspect_h)},
         {"cutscene_bars", s.cutscene_bars ? "true" : "false"},
+        {"hdr", s.hdr == Settings::HDR_OUI ? "true" : s.hdr == Settings::HDR_NON ? "false" : "auto"},
         {"volume", std::to_string(s.volume)},
         {"render_scale", std::to_string(s.render_scale)},
         {"dlss", kModesDlss[std::clamp(s.dlss, 0, 5)]},

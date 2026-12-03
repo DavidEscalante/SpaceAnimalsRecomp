@@ -22,6 +22,8 @@
 #include <thread>
 
 namespace hos {
+bool gfx_hdr_wanted() { return settings().hdr == Settings::HDR_OUI; }   // « auto » : macOS seulement
+
 namespace vkr {
 void save_caches();   // vk_render.cpp : écrit pipelines.cache
 }
@@ -398,6 +400,29 @@ void gfx_present(const float rgba[4], uint64_t frame) {
 #pragma GCC diagnostic pop
 
 namespace hos {
+namespace {
+std::atomic<bool> g_hdr_ecran{false};   // macOS : l'écran de la fenêtre propose la haute luminosité (HDR activé)
+#ifdef __APPLE__
+// Sur le fil principal, à la création de la fenêtre. La valeur « potentielle » dépasse 1 quand l'écran est en HDR dans
+// les réglages d'affichage, même avant que la fenêtre ne la demande.
+bool ecran_en_hdr(SDL_Window* win) {
+    auto msg = (void* (*)(void*, void*))dlsym(RTLD_DEFAULT, "objc_msgSend");
+    auto sel = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "sel_registerName");
+    auto cls = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "objc_getClass");
+    if (!msg || !sel || !cls) return false;
+    void* nsw = SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    void* ecran = nsw ? msg(nsw, sel("screen")) : nullptr;
+    if (!ecran) ecran = msg(cls("NSScreen"), sel("mainScreen"));
+    if (!ecran) return false;
+    const double v = ((double (*)(void*, void*))msg)(ecran, sel("maximumPotentialExtendedDynamicRangeColorComponentValue"));
+    HLOG("gfx", "screen brightness headroom %.2f (%s)", v, v > 1.01 ? "HDR on" : "SDR");
+    return v > 1.01;
+}
+#endif
+}  // namespace
+
+bool gfx_hdr_wanted() { return settings().hdr == Settings::HDR_OUI || (settings().hdr == Settings::HDR_AUTO && g_hdr_ecran); }
+
 namespace vkr {
 void save_caches();   // vk_render.cpp : écrit pipelines.cache
 }
@@ -619,6 +644,9 @@ void creer_fenetre() {   // fil principal
     }
     g_focus = (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0;
     noms_touches();
+#ifdef __APPLE__
+    g_hdr_ecran = ecran_en_hdr(w);
+#endif
     g_win = w;
 }
 
