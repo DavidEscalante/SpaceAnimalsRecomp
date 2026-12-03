@@ -1,5 +1,10 @@
 <a name="macos-port-this-fork-macos-branch"></a>
 
+<p align="center">
+  <img src="docs/header.png" alt="A fighter ship with blue wings flying above a planet" width="260"><br>
+  <sub>Fan artwork. Star Fox and the Arwing are © Nintendo.</sub>
+</p>
+
 # Star Fox recompiled for macOS
 
 Star Fox for Nintendo Switch 2, running natively on an Intel Mac with an AMD graphics card: no emulator. This is an
@@ -173,8 +178,9 @@ How the engine itself works is described in the original project's developer not
 
 - Star Fox is © Nintendo. This is a fan project. It is not affiliated with, endorsed by or sponsored by Nintendo.
   Nintendo Switch and Star Fox are trademarks of Nintendo.
-- This repository contains no game files, no game code (also not the C++ code the recompiler generates from it), no
-  assets and no keys.
+- This repository contains no game files, no game code (also not the C++ code the recompiler generates from it) and no
+  keys. It contains no game assets either; the one exception in artwork is the header image, which is fan art made with
+  AI from images of the game.
 - The game code you generate and the build made from it contain Nintendo's code. They are for your own use only:
   don't share them, upload them or ship them.
 - Issues or pull requests that contain game files, keys, generated code or links to pirated copies will be removed.
