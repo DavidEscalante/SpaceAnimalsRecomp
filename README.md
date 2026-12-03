@@ -23,7 +23,7 @@ controller. **Apple silicon is not tested**, nor are Intel or NVIDIA graphics on
 | Build and run | Works, from the command line; `make_app.sh` then makes a `.app` to launch the game |
 | Graphics | Vulkan through a patched MoltenVK 1.4.2 built by the port |
 | Frame rate | At 120 Hz, 3440×1440, 100% render scale: levels averaged 112 to 120 fps over 110 minutes of play (see below) |
-| Ultrawide | Works: `aspect_ratio = auto` or `21:9`; the HUD stays in the central 16:9 area |
+| Ultrawide | Works: `aspect_ratio = auto` or `21:9`; the flight HUD can go out to the screen edges (see below) |
 | Cutscene bars | Can be removed: `cutscene_bars = false` |
 | Volume | Works from the F1 menu |
 | HDR | New and experimental, off by default (see below) |
@@ -72,10 +72,20 @@ Settings are in `recomp/build/full/recomp.ini`, created at the first start. For 
 refresh_rate = 120
 aspect_ratio = auto
 cutscene_bars = false
+hud_edges = true
 hdr = true
 ```
 
 Saves are in `~/Library/Application Support/SpaceAnimalsRecomp/save`.
+
+### Ultrawide HUD
+
+By default the flight HUD stays in the central 16:9 area, as in the original. With `hud_edges = true` and a screen wider
+than 16:9, its panels, radar, calls for help and boss gauge move out to the edges, and the frame rate counter moves to
+the bottom left.
+
+Limits: checked at 3440×1440 on Venom 2 and Sector Y; other vehicles, co-op, the pause menu and other bosses have not
+been checked. Some backgrounds and loading screens are still made for 16:9.
 
 ### HDR
 
