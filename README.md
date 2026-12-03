@@ -1,59 +1,85 @@
-# SpaceAnimalsRecomp — StarFox Remake [recompiled]
+<a name="macos-port-this-fork-macos-branch"></a>
 
-## macOS port (this fork, `macos` branch)
+# Star Fox recompiled for macOS
 
-This branch adds an experimental macOS version to [SerenityG4K](https://github.com/SerenityG4K)'s
-[SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp) 1.2.0. The recompiler and the project itself are
-their work. Like the original, the port was written with AI (Claude, through Claude Code), directed and tested by a
-human. It is not an official release, and upstreaming is being discussed in
-[#94](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues/94).
+Star Fox for Nintendo Switch 2, running natively on an Intel Mac with an AMD graphics card: no emulator. This is an
+experimental macOS port of [SerenityG4K](https://github.com/SerenityG4K)'s
+[SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp) 1.2.0, which recompiles the game's code on your
+own computer from your own copy.
 
-**Everything below this section is the original project's README**, including its status table: it describes the Windows
-and Linux versions, not this port. No game files are included; you need your own copy, as explained below.
+> **No game files are included.** You need your own legally obtained copy of Star Fox for Nintendo Switch 2, updated to
+> version 2.0.0, dumped from your own console as a `.nup` file. This project does not provide game files, keys,
+> firmware, dumping or decryption tools, or instructions on how to obtain them. Your copy is only read, never modified.
 
-### Tested on
+> **Made almost entirely with AI.** Both the original project and this port were written by Claude (Anthropic) through
+> Claude Code, directed and tested by humans. As with anything from the internet, you run it at your own discretion.
 
-One computer: Intel Core i9-10900KF, AMD Radeon RX 6950 XT, macOS 15.7.5, a 3440×1440 screen, a PlayStation 4
-controller. **Apple silicon is not tested**, nor are Intel or NVIDIA graphics on macOS.
+This is not an official release. Whether it goes into the original project is being discussed in
+[#94](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues/94). **For Windows or Linux, use the
+[original project](https://github.com/SerenityG4K/SpaceAnimalsRecomp).**
 
-### Status
+## What you get
 
-| Part | Status |
-|---|---|
-| Build and run | Works, from the command line; `make_app.sh` then makes a `.app` to launch the game |
-| Graphics | Vulkan through a patched MoltenVK 1.4.2 built by the port |
-| Frame rate | At 120 Hz, 3440×1440, 100% render scale: levels averaged 112 to 120 fps over 110 minutes of play (see below) |
-| Ultrawide | Works: `aspect_ratio = auto` or `21:9`; the flight HUD can go out to the screen edges (see below) |
-| Cutscene bars | Can be removed: `cutscene_bars = false` |
-| Volume | Works from the F1 menu |
-| HDR | New and experimental, off by default (see below) |
-| Launcher window and automatic updates | Not available on macOS |
-| Mouse mode, DLSS, FSR | Not available on macOS |
+- **Up to 120 fps** at the screen's own resolution (3440×1440 tested), with no upscaler.
+- **Ultrawide:** a full-width picture, an optional flight HUD at the screen edges, and a centred loading screen and
+  mission report.
+- **Fewer freezes** on new effects, with optional background shader compiling.
+- **HDR** (experimental) and optional removal of the cutscene black bars.
+- **A loading screen** with a progress bar while the shaders are prepared.
+- **An app** in your Applications folder to start the game.
+- The original's **in-game menu** (F1), with volume working on macOS.
 
-**Frame rate in detail** (HDR off): 5.9% of the seconds in levels were under 100 fps and 0.4% under 60, with some short
-freezes. Cutscenes are less even than gameplay. These figures come from one computer.
+## Tested on
 
-### Building on macOS
+One computer: Intel Core i9-10900KF, AMD Radeon RX 6950 XT, 128 GB of memory, macOS 15.7.5, a 3440×1440 screen, a
+PlayStation 4 controller.
 
-macOS 14.4 or newer, [Homebrew](https://brew.sh) and Apple's command line tools. The paths below are those of Homebrew on
-an Intel Mac. **These steps have not been tried from a fresh clone on a second Mac**: please report what is missing.
+**Not tested:** Apple silicon, Intel or NVIDIA graphics, other screen shapes, less memory. Reports are welcome.
+
+## Performance
+
+All figures come from the computer above, at 3440×1440, 100% render scale, a 120 Hz setting and HDR off.
+
+- **Normal play:** levels averaged 112 to 120 fps over 110 minutes, with 5.9% of seconds under 100 fps and 0.4% under
+  60, and some short freezes. Cutscenes are less even than gameplay.
+- **Challenge mode:** 12 maps played unattended (invincible, one-hit bosses) averaged 115.7 to 118.9 fps, except
+  Venom 2 at 109.7, whose slowest parts are cutscenes. No freeze lasted more than half a second; most shaders were
+  already compiled. Macbeth was only measured on its opening.
+- **First time something appears:** its shader has to be compiled. With `async_shaders = true`, on the first 4 minutes
+  of Sector Y with every shader treated as new (measured once with each setting), time frozen went from 79 s to 13 s
+  and freezes over a second from 18 to 4.
+
+## What you need
+
+- Your own `.nup` file of Star Fox, version 2.0.0 (title ID `0400E88025B1A000`).
+- An Intel Mac with an AMD graphics card, macOS 14.4 or newer.
+- [Homebrew](https://brew.sh) and Apple's command line tools.
+- About 3 GB of disk space for the finished build, besides your copy.
+
+## Build
+
+There is no download: you build the game yourself. The paths below are those of Homebrew on an Intel Mac. **These steps
+have not been tried from a fresh clone on a second Mac**: please report what is missing.
 
 ```bash
 xcode-select --install
 brew install llvm molten-vk vulkan-loader glslang sdl3 cmake ninja python@3.12
+git clone https://github.com/DavidEscalante/SpaceAnimalsRecomp.git
+cd SpaceAnimalsRecomp
+git checkout macos
 python3.12 -m venv .venv
 .venv/bin/pip install zstandard lz4 capstone
 ```
 
-First build the patched MoltenVK:
+First build the patched MoltenVK, which translates the game's graphics calls to Apple's Metal:
 
 ```bash
 mkdir -p recomp/build/full
 recomp/launcher/mac/moltenvk/build_moltenvk.sh
 ```
 
-Then build the game from your own copy (the code recompilation takes about 25 minutes on the i9-10900KF) and make the
-app, which goes in `~/Applications`:
+Then build the game from your copy (the code recompilation takes about 25 minutes on the i9-10900KF) and make the app,
+which goes in `~/Applications`:
 
 ```bash
 export RECOMP_OUTILS_DU_PC=1 VK_DRIVER_FILES=/usr/local/etc/vulkan/icd.d/MoltenVK_icd.json
@@ -61,31 +87,37 @@ export RECOMP_OUTILS_DU_PC=1 VK_DRIVER_FILES=/usr/local/etc/vulkan/icd.d/MoltenV
 recomp/launcher/mac/make_app.sh "/full/path/to/your-copy.nup"
 ```
 
+The first start can take a few minutes while macOS compiles the shaders; the loading screen shows how far it is.
+
 After any change to the shaders or MoltenVK, run `preparer.py` again with `--etapes pipelines`. Without it, the next
 start compiles everything at once and the game's watchdog may close it.
 
-### Settings and saves
+## Settings
 
-Settings are in `recomp/build/full/recomp.ini`, created at the first start. For example:
+Settings are in `recomp/build/full/recomp.ini`, created at the first start. **F1** (or Insert) opens the in-game menu
+for the common ones. The settings below, which matter most on this port, are edited in the file:
 
-```ini
-refresh_rate = 120
-aspect_ratio = auto
-cutscene_bars = false
-hud_edges = true
-hdr = true
-```
+| Setting | What it does | Default |
+|---|---|---|
+| `refresh_rate = 120` | Target frame rate | 60 |
+| `aspect_ratio = auto` | Fill a wider screen (`16:9`, `auto`, `21:9`…) | `16:9` |
+| `hud_edges = true` | Flight HUD out to the edges on a wider screen | `false` |
+| `cutscene_bars = false` | Remove the black bars in cutscenes | `true` |
+| `async_shaders = true` | Compile new shaders in the background | `false` |
+| `hdr = true` | HDR picture on an HDR screen | `false` |
 
-Saves are in `~/Library/Application Support/SpaceAnimalsRecomp/save`.
+### Ultrawide
 
-### Ultrawide HUD
+With `aspect_ratio = auto` the game fills the screen. By default the flight HUD stays in the central 16:9 area, as on the
+console; with `hud_edges = true` its panels, radar, calls for help and boss gauge move out to the edges, and the frame
+rate counter moves to the bottom left. The "Tactical Advice" loading screen and the mission report, which the game lays
+out in 16:9 from the left edge, are always centred.
 
-By default the flight HUD stays in the central 16:9 area, as in the original. With `hud_edges = true` and a screen wider
-than 16:9, its panels, radar, calls for help and boss gauge move out to the edges, and the frame rate counter moves to
-the bottom left.
+### Background shader compiling
 
-Limits: checked at 3440×1440 on Venom 2 and Sector Y; other vehicles, co-op, the pause menu and other bosses have not
-been checked. Some backgrounds and loading screens are still made for 16:9.
+The first time a material appears, the picture normally freezes while its shader compiles. With `async_shaders = true`
+the game keeps running, so the object or effect appears a moment later instead. Full-screen effects, 2D graphics and the
+first frames of a level are still compiled immediately.
 
 ### HDR
 
@@ -94,236 +126,10 @@ With `hdr = true` and an HDR10 screen with HDR turned on in macOS, the game rend
 [pull request #52](https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/52) by
 [sKuhLight](https://github.com/sKuhLight).
 
-Limits: tried briefly on one 400-nit screen; frame rate only compared on the opening cutscene; the F1 menu and frame
-rate counter are not adapted to HDR.
-
----
-
-> [!IMPORTANT]
-> **This project is made almost entirely with AI.** Nearly all of the code, tooling, reverse engineering and documentation
-> here is written by an AI (Anthropic's Claude, through Claude Code), directed, tested and reviewed by a human,
-> [SerenityG4K](https://github.com/SerenityG4K). If you don't trust code written by AI, you can simply ignore this project.
-> As with anything on the internet, you run the code at your own discretion.
-
-**SpaceAnimalsRecomp is a static recompilation of Star Fox (Nintendo Switch 2, update 2.0.0) into a native Windows
-application (and, since 1.2.0, an experimental Linux one): StarFox Remake [recompiled].** The game's ARM64 code is
-translated to C++ and compiled to x86-64 on your PC, the Switch 2 graphics API (NVN) runs on Vulkan, and the game's
-shaders are translated to SPIR-V. There is no emulation: the whole game runs as a native program. The goal is a full PC
-version of your own copy of the game: a launcher, PC display options, keyboard, mouse and controller, and the game's
-text and voices in any of its languages.
-
-> [!WARNING]
-> **Experimental project: it runs, but it is not optimized yet.** SpaceAnimalsRecomp is at the "it runs" stage. The whole
-> game can be finished from start to end: it has been played through completely several times, at 60 fps with sound,
-> subtitles, saving and loading, and it is rather stable. But it is far from fully optimized, and we test it mostly on
-> a powerful PC: **AMD Ryzen 7 9700X and NVIDIA GeForce RTX 5070 Ti** (and the Linux version on a laptop with an RTX
-> 3060). Your reports tell us how it runs everywhere else. Bugs can still happen: 80 of the game's 2,468 shader stages
-> are not translated yet, and 90 and 120 fps are not stable yet. If you find a bug, please report it on GitHub with your
-> hardware: every report helps.
-
-> [!TIP]
-> **Want to contribute?** Read [CONTRIBUTING.md](CONTRIBUTING.md). Open an issue before starting on something big, so we
-> don't work on the same thing twice. The developer notes (in French) in
-> [docs/DEV-NOTES-fr.md](docs/DEV-NOTES-fr.md) explain how every part works and how each bug was found.
-
-> [!NOTE]
-> **No game files are included.** SpaceAnimalsRecomp needs your own legally obtained copy of Star Fox for Nintendo Switch 2,
-> updated to version 2.0.0, dumped from your own console as a `.nup` file. This project does not include, and will not
-> provide, game files, keys, firmware, dumping or decryption tools, or instructions on how to obtain any of them.
-> SpaceAnimalsRecomp never decrypts anything: it only reads the file you already have, and never modifies it. The
-> recompilation of the game code happens locally, on your machine, from your file.
-
-## Before you report a bug
-
-- Use the latest release: the launcher tells you when there is a new one.
-- Search the [existing issues](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues) first.
-- Say which CPU and GPU you use (and your GPU driver version), and Windows or Linux: we can only test a few setups.
-- Click **BUG REPORT** in the launcher and attach the `SpaceAnimalsRecomp-bug-report.zip` it makes: it has your
-  hardware and all the logs, without your user name and without anything from the game.
-- No launcher window (or no button)? Attach the logs by hand, all in `recomp\build\full\` next to `lanceur.exe`:
-  - `recomp_run.log` for a game bug (the game writes a new one at each start, so take it right after the bug;
-    the launcher keeps the previous one as `recomp_run_precedent.log`);
-  - `preparation.log` for a build problem;
-  - `precompile.log` for a shader compilation problem;
-  - `lanceur.log`, next to `lanceur.exe`, for a launcher problem.
-- Crash or graphics bug? Tell us where in the game it happens, and attach your save if you can (close the game and
-  zip `%APPDATA%\SpaceAnimalsRecomp\save`, or `~/.local/share/SpaceAnimalsRecomp/save` on Linux).
-
-## Getting started
-
-You need:
-
-- Windows 10 or 11, 64-bit;
-- a CPU with AVX2 (2013 or newer);
-- a GPU with a Vulkan 1.3 driver (tested on NVIDIA; AMD support improved in 1.0.3; Intel is untested);
-- about 6 GB of free disk space during the build;
-- **memory: 32 GB of RAM recommended.** Since 1.0.3 the game uses much less memory; with 16 GB, close other programs
-  (another game, the browser…) before playing. The launcher warns you when less than 10 GB is free. 16 GB players:
-  please tell us how it goes in [#5](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues/5).
-
-We test it mostly on a powerful PC (AMD Ryzen 7 9700X, NVIDIA GeForce RTX 5070 Ti). The project is experimental and
-not fully optimized yet, so a less powerful PC may not reach a steady 60 fps.
-
-**About performance**: on Switch 2, the game needs DLSS to run smoothly: it draws at a lower resolution and DLSS
-upscales the picture. By default SpaceAnimalsRecomp draws everything at native resolution: the picture is sharper, but
-it needs a lot more power from your graphics card. Since 1.1.0, **GRAPHICS** in the launcher has a lower 3D rendering
-scale, AMD FSR (all cards) and NVIDIA DLSS (RTX cards), all experimental. They help when your graphics card is what
-holds the game back.
-
-**Handheld PCs:** the Steam Deck can use the Linux version (see [Linux](#linux-experimental) below). Other handhelds
-such as the Lenovo Legion Go or ASUS ROG Ally are not tested yet. Feedback is welcome in the
-[Issues](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues).
-
-1. Download `SpaceAnimalsRecomp-1.2.0-windows.zip` from [Releases](https://github.com/SerenityG4K/SpaceAnimalsRecomp/releases).
-   It bundles everything the build and the game need (Python, Clang, GCC, glslang, SDL3, and the FSR and DLSS
-   libraries): nothing else to install.
-2. Extract it to a folder you can write to, **not** Program Files, whose path has only Latin characters, for example
-   `C:\Games\StarFox`. Spaces are fine: the compiler is then copied once to `C:\ProgramData\StarFoxRecomp` (about 400 MB).
-3. Run `lanceur.exe`. Choose your copy (**COPY › choose**: your `.nup` file), then click **BUILD THE GAME**.
-   - The launcher checks that it is Star Fox 2.0.0 by the SHA-256 hashes in the file's index, without reading all 30 GB.
-   - It extracts the executables, recompiles the whole game code (about 20 to 30 minutes, the launcher stays usable),
-     links `recomp_main.exe` and translates the game's shaders.
-   - It then compiles every shader for your GPU, like recent PC games do on their first launch (about a minute), so
-     there is no shader compilation stutter in game. Nothing opens by itself during the build.
-4. Click **PLAY**. Under the button, choose **FULL SCREEN** or **WINDOWED** (Alt+Enter or F11 also switch in game).
-   **SETTINGS** has the game language (15 choices), resolution (up to 4K), frame rate, volume, update checks, the
-   game's location (**Move…**) and a desktop shortcut. **GRAPHICS** has the graphics card, the 3D rendering scale and
-   upscaling (FSR, or DLSS on NVIDIA RTX).
-
-Your copy is never modified (read-only). The game's own icon is taken from your copy at build time and shown on
-`recomp_main.exe` (named "StarFox Remake" in the Task Manager); it is never distributed. The launcher's background clips, gameplay
-recorded by SerenityG4K, come with the Windows package.
-
-### Updates
-
-The launcher checks this repository's releases when it starts (you can turn it off in **SETTINGS**). When a new version
-is out, it asks you first; if you say yes, it downloads it, checks its SHA-256 hash, installs it and restarts. It then
-asks if you want to rebuild the game: some improvements require rebuilding the game. It only redoes the parts whose
-code changed. You can say no and keep playing; **REBUILD NOW ›** on the launcher's home page does it later. Your copy,
-your saves and your settings stay. Since 1.1.0, the update also downloads the FSR and DLSS libraries from AMD's and
-NVIDIA's official repositories, with their SHA-256 hashes checked.
-
-### Shader precompilation
-
-Every one of the game's 2,388 translated shaders is compiled for your GPU once, on the first launch, and again only after a GPU
-driver update. SpaceAnimalsRecomp uses Vulkan graphics pipeline libraries (`VK_EXT_graphics_pipeline_library`): each
-shader is compiled on its own, ahead of time, and a draw only links precompiled pieces, which takes a fraction of a
-millisecond. The result is kept in `recomp\build\full\pipelines.cache`. Deleting it only means compiling again on the next
-launch. On a GPU without pipeline libraries, shaders are compiled the first time they are drawn, then kept in the same
-cache.
-
-2,308 of them come from the shader archive of your copy. The other 80 (72 of them compute shaders) are created by the
-game when it starts, from elsewhere in your copy: the build runs the game for a few seconds in the background, without a window, to collect them, then
-translates and compiles them too.
-
-### Linux (experimental)
-
-Since 1.2.0 there is a native Linux version (thanks to Elenedeath), with the same launcher. It needs a 64-bit x86 PC
-with AVX2, a Vulkan 1.3 driver (Mesa or NVIDIA) and glibc 2.31 or newer (Ubuntu 20.04, Debian 11 or newer). It has
-been tried on Linux Mint (X11, NVIDIA and AMD), and by Elenedeath on the Steam Deck. Wayland hasn't been tried yet.
-
-1. Download `SpaceAnimalsRecomp-1.2.0-x86_64.AppImage` from
-   [Releases](https://github.com/SerenityG4K/SpaceAnimalsRecomp/releases), make it executable
-   (`chmod +x SpaceAnimalsRecomp-1.2.0-x86_64.AppImage`) and run it. On Debian, Ubuntu or Mint you can install the
-   `.deb` instead (`sudo apt install ./spaceanimalsrecomp_1.2.0_amd64.deb`), then start **StarFox Remake [recompiled]**
-   from the applications menu, or run `spaceanimalsrecomp`.
-2. Choose your copy and build the game, as on Windows. It can take longer than on Windows (about 45 minutes on a
-   6-core laptop).
-
-What's different on Linux:
-
-- DLSS works on NVIDIA RTX cards with NVIDIA's driver (DLAA and Quality tried so far); FSR is not available yet.
-- The launcher doesn't update or move the game: download the new AppImage or `.deb` instead.
-- The mouse mode is Windows only for now.
-- No background clips in the launcher for now.
-- The build and your settings are in `~/.local/share/SpaceAnimalsRecomp/app`, your saves in
-  `~/.local/share/SpaceAnimalsRecomp/save`.
-- Uninstalling: **UNINSTALL** in the launcher for the AppImage. For the `.deb`, `sudo apt remove spaceanimalsrecomp`
-  removes the program, but the build, your settings and your saves stay in `~/.local/share/SpaceAnimalsRecomp`
-  (several GB): delete that folder yourself if you want them gone.
-- On the Steam Deck, Elenedeath advises turning off **Fog** in **GRAPHICS** and using 75 % 3D rendering for a
-  smoother prologue.
-- A too-bright picture was reported on some setups ([#21](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues/21)):
-  if you see it, a bug report there helps.
-
-## Where are my saves?
-
-In `%APPDATA%\SpaceAnimalsRecomp\save` (since 1.0.3; saves from an older version are copied there the first time),
-or `~/.local/share/SpaceAnimalsRecomp/save` on Linux.
-They stay if you reinstall or move SpaceAnimalsRecomp. A backup is made before every build and update; to make your
-own, close the game and copy the whole `save` folder.
-
-## Uninstalling
-
-Click **UNINSTALL** on the launcher's build page, or run `uninstall.bat`. It removes everything SpaceAnimalsRecomp put on
-your PC (the install folder, the build, the compiler copy in `C:\ProgramData\StarFoxRecomp`, temporary files and
-logs). It never touches your copy of the game, and keeps your saves unless you ask it to remove them.
-
-## What you need
-
-- Your own Star Fox for Nintendo Switch 2 (cartridge or digital) with its **2.0.0 update** (v131072), dumped from your own
-  console as a single `.nup` file (title ID `0400E88025B1A000`). The launcher tells you if the file isn't the right
-  game or version.
-- Windows 10 or 11 (or Linux, experimental) on x86-64 with AVX2, a GPU with Vulkan 1.3, and 32 GB of RAM
-  (recommended).
-
-## Status
-
-Estimates of where each part stands. "Tested in game" is how much of the game has been played through on
-SpaceAnimalsRecomp so far.
-
-|   | Part | Progress | What it means |
-|---|---|---|---|
-| ✅ | Recompiler | 100% | The whole game (main, sdk and the four subsdk modules) recompiles from ARM64 to C++ and native x86-64 |
-| ✅ | Launcher and game setup | 100% | Copy check by SHA-256, extraction, code build, link and shader translation, all from your own file, with progress and logs |
-| 🔧 | Shader translation | 97% | 2,388 of the game's 2,468 shader stages translate to SPIR-V; 80 are left to translate |
-| ✅ | Shader precompilation | 100% | Every shader compiled for your GPU on the first launch: no compilation stutter in game |
-| ✅ | Text and voice languages | 100% | Any of the game's 15 languages (Automatic follows Windows) |
-| ✅ | Sound | 100% | The game's audio, mixed by its own audio engine |
-| ✅ | Display | 100% | Full screen (borderless) or windowed, from the launcher or in game (Alt+Enter, F11); resolution up to 4K |
-| ✅ | Updates | 100% | The launcher asks before installing; only the parts that changed are rebuilt |
-| 🔧 | Frame rate | 90% | A steady 60 fps; 90 and 120 fps are not stable yet (55 to 118 fps in Corneria at 120 for now) |
-| 🔧 | Horizon OS services | 90% | Threads, files, controllers, applets, time and audio: everything the game has used so far |
-| 🔧 | Graphics (NVN on Vulkan) | 90% | The whole game draws correctly on NVIDIA; AMD support improved in 1.0.3; Intel is untested |
-| 🔧 | Controls | 90% | Keyboard and controllers (Xbox, PlayStation, Switch Pro, Joy-Con), all remappable in the launcher or in game |
-| 🔧 | Mouse controls | 60% | Experimental since 1.2.0, Windows only: the game's own mouse mode, with the PC mouse |
-| 🔧 | In-game menu | 70% | Since 1.2.0: F1, Insert, or Guide on a controller; settings without going back to the launcher |
-| 🔧 | Linux | 60% | Experimental since 1.2.0: AppImage and `.deb`, Steam Deck included; DLSS on NVIDIA RTX, no FSR yet |
-| 🔧 | Tested in game | 90% | The whole game has been finished several times, and it is rather stable: report what breaks |
-| 🔧 | NVIDIA DLSS | 70% | Experimental since 1.1.0, RTX cards only: DLAA or upscaling, DLSS 4 or 4.5 model |
-| 🔧 | AMD FSR | 70% | Experimental since 1.1.0, all cards: FSR 3.1, or FSR 4 on some Radeon cards (FSR 4 untested so far) |
-| 🗺️ | Frame generation | 0% | Planned: generated frames between the ones the game draws, for a higher frame rate on screen |
-| 🗺️ | Mod support | 0% | Planned: loading mods, managed from the launcher |
-| 🗺️ | Online play | 0% | Planned: the game's online modes |
-| 🗺️ | amiibo | 0% | Planned: the game's amiibo features |
-| 🗺️ | Several controllers at once | 0% | Planned |
-| 🗺️ | Ultrawide (21:9, 32:9) | 0% | Possibly feasible, not started (asked for in #2) |
-| 🗺️ | HDR | 0% | Planned: the game has HDR built in, it has to be turned on for PC screens (asked for in #30) |
-| 🗺️ | 5.1 surround sound | 0% | Planned, as an experimental option: the game already mixes in 5.1 (asked for in #28) |
-
-✅ done · 🔧 in progress · 🗺️ roadmap
-
 ## Controls
 
-Xbox, PlayStation (DualShock 4, DualSense), Switch Pro and Joy-Con controllers work, USB or Bluetooth (since 1.1.0;
-Switch 2 controllers are not supported yet). Controller buttons follow the position on the pad (the Switch's A is the
-Xbox B, and so on). The keys and buttons below are the default ones. You can change them on the launcher's
-**CONTROLS** page:
-
-- **KEYBOARD**: pick **WASD (QWERTY)** or **ZQSD (AZERTY)**, or click a key's box and press the key you want;
-- **CONTROLLER**: click a button, then press the new one or click it on the drawing of your controller.
-
-Changes apply the next time you start the game. In game, **F1** or **Insert** (on a controller, the Guide button, or
-Back and Start together) opens a menu where you can change them right away, along with the window mode, volume and
-other settings; **Quit the game** is there too.
-
-**Mouse mode** (experimental, Windows only, since 1.2.0): turn it on in **CONTROLS › MOUSE**. The PC mouse then works
-like the Joy-Con 2 mouse on the console, and the game switches to mouse aiming by itself. Each mouse button and the
-wheel can do any action, and keys can use Ctrl, Shift or Alt. In windowed mode, click in the picture to capture the
-cursor; **F9** (or Alt+Tab) frees it.
-
-**The launcher with a controller** (since 1.2.0): D-pad or left stick to move, A to click, B to go back, Start to
-play, LB and RB to switch tabs.
+Controller buttons follow the position on the pad (the Switch's A is the Xbox B, PlayStation circle). These are the
+defaults:
 
 | Switch | Keyboard | Xbox controller |
 |---|---|---|
@@ -331,100 +137,74 @@ play, LB and RB to switch tabs.
 | B | X or Backspace | A |
 | X | V | Y |
 | Y | Z | X |
-| L | Q | LB |
-| R | E | RB |
-| ZL | R | LT |
-| ZR | T | RT |
-| + | M or Esc | Start |
-| − | N or Tab | Back |
+| L / R | Q / E | LB / RB |
+| ZL / ZR | R / T | LT / RT |
+| + / − | M or Esc / N or Tab | Start / Back |
 | Left stick (click) | W A S D (F) | Left stick |
 | Right stick (click) | I J K L (H) | Right stick |
 | D-pad | Arrow keys | D-pad |
 
-## Building from source
+## Saves and logs
 
-On Windows (for Linux, see [docs/LINUX.md](docs/LINUX.md)):
+- Saves: `~/Library/Application Support/SpaceAnimalsRecomp/save`. Copy the folder to back them up.
+- Log of the last session: `recomp/build/full/recomp_run.log` (the one before: `recomp_run_precedent.log`). Attach it
+  when reporting a problem, with your Mac, graphics card and macOS version.
 
-1. Clone the repository, then get the toolchain (Python 3.13 with zstandard, lz4 and capstone; GCC 16.2 from WinLibs;
-   glslang 16.6), downloaded from their official sources with their SHA-256 hashes checked, into `recomp\outils`:
-   `python recomp\launcher\outils.py`. MSYS2 UCRT64 with the same tools works too.
-2. Build the launcher: `python recomp\launcher\construire.py` (it writes `lanceur.exe` at the root of the repository,
-   next to `recomp`, as in the release package).
-3. Run `lanceur.exe` and build the game from it, or from a shell:
-   `python -u recomp\launcher\preparer.py --copie "<your copy>.nup"`.
-4. To make release archives: `python recomp\launcher\paquet.py <output folder>`.
+## Known limits
 
-The developer notes (in French), with everything learned about the game, NVN and the Switch 2 along the way, and the
-debugging switches (`RECOMP_*` environment variables), are in [docs/DEV-NOTES-fr.md](docs/DEV-NOTES-fr.md).
+- No launcher window and no automatic updates.
+- No mouse mode, DLSS or FSR.
+- Some backgrounds are still made for 16:9: in the Corneria intro, sky shows at the sides of the picture.
+- The ultrawide changes were checked on the Challenge mode maps unlocked on the test save; co-op, the pause menu and
+  underwater levels were not checked.
+- Background shader compiling: how noticeable the late appearance is has not been judged over long play.
+- HDR was tried briefly on one 400-nit screen; the F1 menu and frame rate counter are not adapted to it.
+
+## How the port works
+
+- `recomp/launcher/mac/`: compiler wrapper, app script, and the patch applied to MoltenVK 1.4.2.
+- `recomp/plateforme.py` and `recomp/link.py`: the macOS platform layer and link step.
+- Shader changes for AMD graphics on Metal, and render changes in `recomp/runtime/os/`.
+
+How the engine itself works is described in the original project's developer notes
+([English](docs/DEV-NOTES.md), [French](docs/DEV-NOTES-fr.md)).
 
 ## Respect copyright
 
 - Star Fox is © Nintendo. This is a fan project. It is not affiliated with, endorsed by or sponsored by Nintendo.
   Nintendo Switch and Star Fox are trademarks of Nintendo.
 - This repository contains no game files, no game code (also not the C++ code the recompiler generates from it), no
-  assets, no keys, and release builds won't either.
+  assets and no keys.
 - The game code you generate and the build made from it contain Nintendo's code. They are for your own use only:
   don't share them, upload them or ship them.
-- Issues, pull requests or discussions that contain game files, keys, generated code or links to pirated copies will be
-  removed. Piracy is not supported in any way.
+- Issues or pull requests that contain game files, keys, generated code or links to pirated copies will be removed.
+  Piracy is not supported in any way.
 - Follow the copyright laws of your country. Dumping a game you own for personal use is legal in some countries and not
   in others; that is your responsibility.
 
 ## Credits
 
-- **SerenityG4K**: creator and maintainer of SpaceAnimalsRecomp: direction, testing and review. Also the author of the
-  Star Fox Command native port, whose launcher inspired this one.
-- **Claude** (Anthropic), through Claude Code: code, tooling, reverse engineering and documentation, under SerenityG4K's
-  direction.
-- Contributors: **Elenedeath** (Linux version, faster shaders, smoother loading, launcher with a controller),
-  **sKuhLight** (mouse mode) and **razzamatazm** (in-game menu, after the one in MagicBeanDev's Switch 2
-  recompilations).
+- **[SerenityG4K](https://github.com/SerenityG4K)**: creator and maintainer of
+  [SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp). The recompiler, the runtime and nearly all of
+  what makes the game run are their work.
+- **[DavidEscalante](https://github.com/DavidEscalante)**: this macOS port: direction and testing.
+- **Claude** (Anthropic), through Claude Code: code, tooling, reverse engineering and documentation, for both.
+- Contributors to the original: **Elenedeath** (Linux version, which the macOS port builds on, faster shaders, smoother
+  loading), **sKuhLight** (mouse mode, and the HDR work in #52, adapted here) and **razzamatazm** (in-game menu, after
+  the one in MagicBeanDev's Switch 2 recompilations).
 - The static recompilation approach of [N64Recomp](https://github.com/N64Recomp/N64Recomp) and
   [XenonRecomp](https://github.com/hedge-dev/XenonRecomp), which showed the way (no code from them is used).
 - The Switch homebrew community's documentation ([Switchbrew](https://switchbrew.org)).
-- Libraries and tools: [Capstone](https://www.capstone-engine.org) (BSD), [python-zstandard](https://github.com/indygreg/python-zstandard)
-  (BSD), [python-lz4](https://github.com/python-lz4/python-lz4) (BSD), [glslang](https://github.com/KhronosGroup/glslang)
-  (BSD-3-Clause and Apache 2.0), the Vulkan headers (Apache 2.0), [GCC](https://gcc.gnu.org) through
-  [WinLibs](https://winlibs.com) (GPL 3 with the GCC Runtime Library Exception), [Python](https://www.python.org) (PSF License),
-  [SDL](https://www.libsdl.org) (zlib), the [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)
-  (MIT), [NVIDIA DLSS](https://github.com/NVIDIA/DLSS) (NVIDIA's license), [Dear ImGui](https://github.com/ocornut/imgui)
-  (MIT), and on Linux [zig](https://ziglang.org) (MIT), [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (MIT),
-  [stb_image](https://github.com/nothings/stb) (MIT or public domain) and the Barlow font (OFL). This software uses
-  NVIDIA DLSS. The full notices are in `licences/THIRD_PARTY_NOTICES.txt`.
+- Libraries and tools include [MoltenVK](https://github.com/KhronosGroup/MoltenVK) (Apache 2.0),
+  [SDL](https://www.libsdl.org) (zlib), [glslang](https://github.com/KhronosGroup/glslang),
+  [Capstone](https://www.capstone-engine.org), [Dear ImGui](https://github.com/ocornut/imgui) and
+  [Python](https://www.python.org). The original project's full notices are in `recomp/licences/`.
 
 ## License
 
-SpaceAnimalsRecomp's own code is free software under the **GNU General Public License v3.0** (see [LICENSE](LICENSE)),
-© 2026 SerenityG4K. You may use, study, share and modify it. Anything you distribute that is based on it must stay under the
-same license, with its source code, and keep the copyright notices and credit to SpaceAnimalsRecomp and SerenityG4K.
-Third-party components in `recomp/runtime/third_party/` keep their own licenses. The license covers this project's
-code only: it grants nothing for Nintendo's game, which you must supply yourself.
-
-**Additional permission (GPL-3.0 section 7) for NVIDIA DLSS.** If you modify SpaceAnimalsRecomp, or any covered work, by
-linking or combining it with NVIDIA DLSS (`nvngx_dlss.dll`, from the NVIDIA DLSS SDK), containing parts covered by the
-terms of NVIDIA's DLSS SDK license, the licensor of SpaceAnimalsRecomp grants you additional permission to convey the
-resulting work. NVIDIA DLSS is a separate work: the GPL does not apply to it, and it stays under NVIDIA's license. The
-AMD FSR libraries are under the MIT license, which is compatible with the GPL.
-
-The full Windows package (`-windows.zip`) also bundles, in its `outils` folder, the unmodified binaries of the build
-tools and of the libraries the game loads, under their own licenses. GCC and glslang are reduced to the files the build
-uses.
-
-- GCC 16.2.0, GNU Binutils 2.47 and MinGW-w64 14.0.0, from the
-  [WinLibs build](https://github.com/brechtsanders/winlibs_mingw/releases/tag/16.2.0posix-23.1.3-14.0.0-ucrt-r3)
-  (GPL 3, with the GCC Runtime Library Exception for the runtime libraries; MinGW-w64 under its own permissive licenses),
-  with the libraries the compiler uses: GMP, MPFR, MPC (LGPL 3), isl (MIT), libiconv, libintl (LGPL 2.1), zstd (BSD)
-  and zlib;
-- glslang 16.6.0 (BSD-3-Clause, Apache 2.0 and other free licenses);
-- Python 3.13.17 embeddable (PSF License), with zstandard 0.25.0, lz4 4.4.5 and capstone 5.0.7 (BSD);
-- SDL 3.4.20 (zlib), for controllers;
-- AMD FSR libraries from the FidelityFX SDK 2.4.0 (MIT);
-- NVIDIA DLSS (`nvngx_dlss.dll`, DLSS SDK 310.9.16). It is **not** free software and **not** under the GPL: it stays
-  under NVIDIA's license (`NVIDIA-DLSS-SDK-LICENSE.txt`), may only be used with this application, and may not be
-  modified or redistributed on its own. This software uses NVIDIA DLSS. NVIDIA, GeForce RTX and DLSS are trademarks
-  of NVIDIA Corporation.
-
-[`recomp/licences/THIRD_PARTY_NOTICES.txt`](recomp/licences/THIRD_PARTY_NOTICES.txt) lists every component with its exact
-version, its license and where to get its source code; the full license texts are next to it, in
-[`recomp/licences/`](recomp/licences/). Both are also at the root of every release package (`THIRD_PARTY_NOTICES.txt`
-and the `LICENCES` folder).
+This is a modified version of SpaceAnimalsRecomp, changed for macOS in 2026. Like the original, it is free software
+under the **GNU General Public License v3.0** (see [LICENSE](LICENSE)), original code © 2026 SerenityG4K. You may use,
+study, share and modify it. Anything you distribute that is based on it must stay under the same license, with its source
+code, and keep the copyright notices and credit to SpaceAnimalsRecomp and SerenityG4K. Third-party components in
+`recomp/runtime/third_party/` keep their own licenses. The license covers this project's code only: it grants nothing
+for Nintendo's game, which you must supply yourself.
