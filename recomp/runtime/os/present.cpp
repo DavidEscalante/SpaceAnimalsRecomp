@@ -809,6 +809,53 @@ void gfx_hdr_window() {
 #endif
 }
 
+#ifdef __APPLE__
+// calques de l'écran de chargement (fil principal seulement)
+namespace {
+struct Cadre { double x, y, l, h; };
+struct {
+    SDL_Window* fenetre;
+    void *vue, *images, *fond, *barre, *texte, *lecteur, *boucle;
+    int pourcent;
+} g_charge;
+
+// place les calques selon la taille actuelle de la fenêtre (à la création, à chaque % et à chaque changement de taille)
+void disposer_chargement() {
+    if (!g_charge.vue) return;
+    auto msg = (void* (*)(void*, void*))dlsym(RTLD_DEFAULT, "objc_msgSend");
+    auto sel = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "sel_registerName");
+    auto cls = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "objc_getClass");
+    auto reel = (void (*)(void*, void*, double))msg;
+    auto oui = (void (*)(void*, void*, signed char))msg;
+    auto cadre = (void (*)(void*, void*, Cadre))msg;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(g_charge.fenetre, &w, &h);
+    if (w <= 0 || h <= 0) return;
+    msg(cls("CATransaction"), sel("begin"));
+    oui(cls("CATransaction"), sel("setDisableActions:"), 1);
+    if (g_charge.images)   // film remonté : la barre est dessous
+        cadre(g_charge.images, sel("setFrame:"), {0, 0.11 * h, (double)w, (double)h});
+    // barre et texte en bas au milieu
+    const double l = 0.222 * w, x = (w - l) / 2, y = 0.065 * h, e = std::max(2.0, 0.0035 * h);
+    const double corps = std::max(8.0, 0.00975 * h);
+    cadre(g_charge.fond, sel("setFrame:"), {x, y, l, e});
+    cadre(g_charge.barre, sel("setFrame:"), {x, y, l * std::max(0, std::min(g_charge.pourcent, 100)) / 100.0, e});
+    cadre(g_charge.texte, sel("setFrame:"), {0, y + e + 0.008 * h, (double)w, corps * 1.3});
+    reel(g_charge.texte, sel("setFontSize:"), corps);
+    msg(cls("CATransaction"), sel("commit"));
+    msg(cls("CATransaction"), sel("flush"));
+}
+
+// appelée par SDL dès l'événement, même pendant qu'on tire le bord de la fenêtre (la boucle d'événements attend alors)
+bool SDLCALL veille_chargement(void*, SDL_Event* e) {
+    if ((e->type == SDL_EVENT_WINDOW_RESIZED || e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+         e->type == SDL_EVENT_WINDOW_EXPOSED) && SDL_IsMainThread())
+        disposer_chargement();
+    return true;
+}
+}  // namespace
+#endif
+
 // macOS : écran de chargement par-dessus la fenêtre pendant la préparation des shaders (noir jusqu'à 1 à 2 min) : fond noir,
 // « LOADING SHADERS » et une barre en bas au milieu et, s'il existe, un film en boucle (video, MP4) que macOS lit seul.
 // Posé depuis le fil principal : rien du rendu du jeu n'est encore prêt. percent < 0 : barre vide. La demande en attente
@@ -832,14 +879,12 @@ void gfx_loading(bool visible, int percent, const char* video) {
             std::lock_guard<std::mutex> g(lk);
             voir = voulu, pc = pourcent, chemin = film;
         }
-        static void *vue = nullptr, *barre = nullptr, *lecteur = nullptr, *boucle = nullptr;
-        static double barre_x = 0, barre_y = 0, barre_l = 0, barre_h = 0;
+        auto& [fenetre, vue, images, fond, barre, texte, lecteur, boucle, pourcent_vu] = g_charge;
         if (!voir && !vue) return;
         auto msg = (void* (*)(void*, void*))dlsym(RTLD_DEFAULT, "objc_msgSend");
         auto sel = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "sel_registerName");
         auto cls = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "objc_getClass");
         if (!msg || !sel || !cls) return;
-        struct Cadre { double x, y, l, h; };
         auto objet = (void (*)(void*, void*, void*))msg;
         auto reel = (void (*)(void*, void*, double))msg;
         auto oui = (void (*)(void*, void*, signed char))msg;
@@ -865,7 +910,8 @@ void gfx_loading(bool visible, int percent, const char* video) {
             if (boucle) msg(boucle, sel("release"));
             if (lecteur) msg(lecteur, sel("release"));
             msg(vue, sel("release"));
-            vue = barre = lecteur = boucle = nullptr;
+            SDL_RemoveEventWatch(veille_chargement, nullptr);
+            g_charge = {};
             msg(cls("CATransaction"), sel("flush"));
             return;
         }
@@ -896,32 +942,30 @@ void gfx_loading(bool visible, int percent, const char* video) {
                 boucle = msg(((void* (*)(void*, void*, void*, void*))msg)(cls("AVPlayerLooper"),
                              sel("playerLooperWithPlayer:templateItem:"), lecteur, element), sel("retain"));
                 oui(lecteur, sel("setMuted:"), 1);
-                void* images = avec(cls("AVPlayerLayer"), sel("playerLayerWithPlayer:"), lecteur);
-                cadre(images, sel("setFrame:"), {0, 0.11 * h, (double)w, (double)h});   // remonté : la barre est dessous
+                images = avec(cls("AVPlayerLayer"), sel("playerLayerWithPlayer:"), lecteur);
                 objet(racine, sel("addSublayer:"), images);
                 msg(lecteur, sel("play"));
                 HLOG("vk", "loading screen: film shown");
             }
-            // barre et texte en bas au milieu
-            barre_l = 0.222 * w, barre_x = (w - barre_l) / 2, barre_y = 0.065 * h, barre_h = std::max(3.0, 0.007 * h);
-            objet(racine, sel("addSublayer:"), calque({barre_x, barre_y, barre_l, barre_h}, couleur(40, 40, 42)));
-            barre = calque({barre_x, barre_y, 0, barre_h}, couleur(30, 245, 170));
+            const Cadre rien{0, 0, 0, 0};   // places données par disposer_chargement
+            fond = calque(rien, couleur(40, 40, 42));
+            objet(racine, sel("addSublayer:"), fond);
+            barre = calque(rien, couleur(30, 245, 170));
             objet(racine, sel("addSublayer:"), barre);
-            const double corps = std::max(11.0, 0.0195 * h);
-            void* texte = msg(cls("CATextLayer"), sel("layer"));
-            cadre(texte, sel("setFrame:"), {barre_x, barre_y + barre_h + 0.008 * h, barre_l, corps * 1.3});
+            texte = msg(cls("CATextLayer"), sel("layer"));
             objet(texte, sel("setString:"), chaine("LOADING SHADERS"));
-            reel(texte, sel("setFontSize:"), corps);
             objet(texte, sel("setAlignmentMode:"), chaine("center"));
             objet(texte, sel("setForegroundColor:"), couleur(40, 235, 170));
             reel(texte, sel("setContentsScale:"), ((double (*)(void*, void*))msg)(nsw, sel("backingScaleFactor")));
             objet(racine, sel("addSublayer:"), texte);
             objet(msg(nsw, sel("contentView")), sel("addSubview:"), vue);
+            fenetre = win;
+            SDL_AddEventWatch(veille_chargement, nullptr);
             HLOG("vk", "loading screen shown on the window");
         }
-        cadre(barre, sel("setFrame:"), {barre_x, barre_y, barre_l * std::max(0, std::min(pc, 100)) / 100.0, barre_h});
         msg(cls("CATransaction"), sel("commit"));
-        msg(cls("CATransaction"), sel("flush"));
+        pourcent_vu = pc;
+        disposer_chargement();
     }, nullptr, false);
 #else
     (void)visible, (void)percent, (void)video;
