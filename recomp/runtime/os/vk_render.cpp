@@ -6622,9 +6622,14 @@ void skip(const char* why, const std::string& label) {
 // Rectangle d'un dessin d'interface (vui.frag / vui_depth_mask, petits dessins) : boîte des sommets lus par ses index
 // (attribut 0 = position dans le canevas de l'interface) et la même passée par la transformation de départ des deux
 // shaders (x·c[8] + c[0], y·c[9] + c[1], banque 3 du shader de sommets). r = {x0, x1, y0, y1} canevas puis clip.
-bool ui_rect(const nvn::GfxState& s, const DrawCall& d, const std::string& label, float* r) {
-    if (d.count == 0 || d.count > 64 || !d.index_addr || s.nattr < 1) return false;
-    if (label.find("vui.frag") == std::string::npos && label.find("vui_depth_mask") == std::string::npos) return false;
+// hud : tout dessin d'interface (texte, lignes de balayage, grands maillages compris), pour decalage_hud.
+bool ui_rect(const nvn::GfxState& s, const DrawCall& d, const std::string& label, float* r, bool hud = false) {
+    if (d.count == 0 || d.count > (hud ? 30000u : 64u) || !d.index_addr || s.nattr < 1) return false;
+    if (hud) {
+        if (label.find("vui") == std::string::npos && label.find("ui_scanlines") == std::string::npos) return false;
+    } else if (label.find("vui.frag") == std::string::npos && label.find("vui_depth_mask") == std::string::npos) {
+        return false;
+    }
     const uint32_t a = s.attribs[0];
     const uint32_t st = (a >> 10) & 0x1f, off = a >> 15;
     if (st >= 32 || !s.vb[st].addr || st >= (uint32_t)s.nstream) return false;
@@ -6659,6 +6664,44 @@ bool bande_cinematique(const float* r) {
     const float x0 = r[4], x1 = r[5], y0 = r[6], y1 = r[7], h = y1 - y0;
     return x0 <= -0.995f && x1 >= 0.995f && h >= 0.05f && h <= 0.4f && (y1 >= 0.995f || y0 <= -0.995f);
 }
+// HUD de vol aux bords (hud_edges) : de combien déplacer ce dessin, en fraction de la largeur de l'image (< 0 : vers la
+// gauche). Le jeu pose son HUD dans la zone 16:9 du centre ; chaque pièce est un dessin d'interface à part, placé à plat
+// sur l'écran (banque 3 : décalage -1, 1), ses sommets en positions dans le canevas. Les pièces du haut (panneaux et
+// leurs filets) et des côtés (appels à l'aide, radar) sont décalées de la marge. Les menus, déjà sur toute la largeur, restent : rien
+// ne bouge tant que l'image précédente n'avait pas une pièce reconnue du HUD de vol (position exacte).
+// Relevé le 2026-12-03 sur Venom 2 et Sector Y (boss) en 3440×1440 (marge 440, zone 2560×1440).
+float decalage_hud(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint64_t image) {
+    static uint64_t vue = ~0ull;
+    static bool vol = false, vol_avant = false;
+    if (image != vue) vue = image, vol_avant = vol, vol = false;
+    if (d.kind != DrawCall::Elements || !s.ubo[0][0].addr || s.ubo[0][0].size < 40) return 0;
+    if (label.find("vui") == std::string::npos && label.find("ui_scanlines") == std::string::npos) return 0;
+    const float* c = (const float*)s.ubo[0][0].addr;
+    // placé à plat sur l'écran, pas dans le monde (noms et repères qui suivent les vaisseaux : autre transformation)
+    if (c[0] != -1.0f || c[1] != 1.0f || !(c[8] > 0) || !(c[9] < 0)) return 0;
+    const float largeur = 2.0f / c[8], hauteur = -2.0f / c[9], zone = hauteur * 16.0f / 9.0f, marge = (largeur - zone) / 2;
+    float r[8];
+    if (marge <= 1 || !ui_rect(s, d, label, r, true)) return 0;
+    // en fractions de la zone 16:9
+    const float u0 = (r[0] - marge) / zone, u1 = (r[1] - marge) / zone, v0 = r[2] / hauteur, v1 = r[3] / hauteur;
+    // reconnu au panneau du coin haut gauche, ou au filet sous « SYSTEMS », là dès la 1re image : le HUD se construit
+    // pendant près d'une seconde avant que le panneau ait sa forme finale (il sautait alors du 16:9 aux bords)
+    auto pres = [](float a, float b) { return std::fabs(a - b) < 0.004f; };
+    if ((std::fabs(u0) < 0.002f && std::fabs(v0) < 0.002f && u1 > 0.2f && u1 < 0.27f && v1 > 0.15f && v1 < 0.25f) ||
+        (pres(u0, 0.020f) && pres(u1, 0.187f) && pres(v0, 0.028f) && pres(v1, 0.044f)))
+        vol = true;
+    if (!vol_avant) return 0;
+    const bool haut = v1 <= 0.25f;
+    if (haut && u0 > -0.01f && u1 <= 0.45f) return -marge / largeur;
+    if (haut && u0 >= 0.55f && u0 < 1.0f) return marge / largeur;
+    // les côtés, à mi-hauteur : appels à l'aide (« HELP! ») à gauche et à droite ; radar en bas à droite
+    if (u0 > -0.01f && u1 <= 0.20f && v1 - v0 < 0.5f) return -marge / largeur;
+    // jauge de la cible (boss) et son fond, hauts, à gauche ; le fond dépasse un peu la zone 16:9
+    if (u0 > -0.13f && u1 <= 0.20f && v0 >= 0.15f && v1 <= 0.85f && v1 - v0 >= 0.5f) return -marge / largeur;
+    if (u0 >= 0.80f && u0 < 1.0f && (v0 >= 0.65f || v1 - v0 < 0.5f)) return marge / largeur;
+    return 0;
+}
+
 bool user_skip(const std::string& label, const ShaderMod* a, const ShaderMod* b = nullptr) {
     static const std::vector<std::string> pats = [] {
         std::vector<std::string> v;
@@ -8741,6 +8784,7 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     static const bool sans_dyn = getenv("RECOMP_NO_DYN_CACHE") != nullptr;
     Vk::Dyn& ye = g.dyn;
     if (sans_dyn) ye.vp_ok = ye.sc_ok = ye.st_ok = ye.bl_ok = ye.db_ok = false;
+    if (settings().hud_edges) vp.x += decalage_hud(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
     if (!ye.vp_ok || memcmp(&ye.vp, &vp, sizeof vp)) vkCmdSetViewport(g.cb, 0, 1, &vp), ye.vp = vp, ye.vp_ok = true;
     VkRect2D sc;
     if (s.sc[2] > 0 && s.sc[3] > 0) {

@@ -1064,7 +1064,13 @@ void dessiner_compteur(ui::Ctx& c) {
     snprintf(t, sizeof t, "%.0f FPS", hote::images_par_seconde());
     const ImVec2 tt = taille_de(c.f.gras, px, t);
     const float m = 12 * s, pad_x = 9 * s, hh = px + 10 * s;
-    const ImVec2 b(c.w - m, m + hh), a(b.x - tt.x - 2 * pad_x, m);
+    // en haut à droite ; HUD aux bords (hud_edges, écran large) : le compteur de mission y est, donc en bas à gauche,
+    // au-dessus du rappel de la touche du menu quand il est affiché
+    ImVec2 b(c.w - m, m + hh), a(b.x - tt.x - 2 * pad_x, m);
+    if (settings().hud_edges && c.w * 9 > c.h * 16 * 1.05f) {
+        const float bas = c.h - m - (rappel_visible() ? 44 * s : 0);
+        a = ImVec2(m, bas - hh), b = ImVec2(m + tt.x + 2 * pad_x, bas);
+    }
     c.d->AddRectFilled(a, b, rvb(0x030604, 190), 4 * s);
     texte_milieu(c, c.f.gras, px, a.x + pad_x, (a.y + b.y) * 0.5f, kVert, t);
 }

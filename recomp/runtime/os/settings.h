@@ -32,6 +32,9 @@ struct Settings {
     // bande_cinematique : les deux rectangles d'interface pleine largeur collés au bord haut et bas, et leur masque de
     // profondeur, ne sont pas dessinés ; la scène est rendue sur toute la hauteur, elle apparaît dessous).
     bool cutscene_bars = true;
+    // HUD de vol aux bords de l'écran (hud_edges, écran plus large que 16:9) : les pièces des coins de la zone 16:9
+    // sont décalées jusqu'aux bords (vk_render.cpp, decalage_hud) et le compteur d'images passe en bas à gauche.
+    bool hud_edges = false;
     // Volume du jeu (0 à 100) gardé dans recomp.ini quand aucun launcher ne le tient (macOS, ou jeu lancé directement) ;
     // RECOMP_VOLUME (donné par le launcher) passe devant. Le menu en jeu (F1) l'y écrit.
     int volume = 100;

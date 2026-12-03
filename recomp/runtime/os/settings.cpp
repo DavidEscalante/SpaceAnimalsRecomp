@@ -48,6 +48,10 @@ aspect_ratio = 16:9
 ; Cutscene black bars: true (as on the console) or false (full picture, mostly useful on ultrawide screens).
 cutscene_bars = true
 
+; Écran plus large que 16:9 : true = les panneaux du HUD de vol vont aux bords de l'écran ; false = au centre, en 16:9.
+; Screen wider than 16:9: true = the flight HUD's panels move out to the screen edges; false = kept in the 16:9 centre.
+hud_edges = false
+
 ; Rendu interne à la résolution de sortie (true),
 ; ou à 50 % puis agrandi comme sur la console (false).
 native_resolution = true
@@ -398,6 +402,10 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         long n;
         if (parse_int(v, &n) && n >= 0 && n <= 100) g_settings.volume = (int)n;
         else HLOG("cfg", "%s: volume = '%s' invalid (0 to 100): ignored", src, v.c_str());
+    } else if (k == "hud_edges") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.hud_edges = b;
+        else HLOG("cfg", "%s: hud_edges = '%s' invalid (true or false): ignored", src, v.c_str());
     } else if (k == "cutscene_bars") {
         bool b;
         if (parse_bool(v, &b)) g_settings.cutscene_bars = b;
@@ -769,6 +777,7 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_VOLUMETRIC_FOG")) apply("volumetric_fog", e, "RECOMP_VOLUMETRIC_FOG");
     if (const char* e = getenv("RECOMP_ASPECT_RATIO")) apply("aspect_ratio", e, "RECOMP_ASPECT_RATIO");
     if (const char* e = getenv("RECOMP_CUTSCENE_BARS")) apply("cutscene_bars", e, "RECOMP_CUTSCENE_BARS");
+    if (const char* e = getenv("RECOMP_HUD_EDGES")) apply("hud_edges", e, "RECOMP_HUD_EDGES");
     if (const char* e = getenv("RECOMP_SHOW_FPS")) apply("show_fps", e, "RECOMP_SHOW_FPS");
     for (int i = 1; i + 1 < argc; i++) {
         std::string a = argv[i];
