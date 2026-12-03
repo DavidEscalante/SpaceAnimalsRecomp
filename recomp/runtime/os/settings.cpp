@@ -52,6 +52,10 @@ cutscene_bars = true
 ; Screen wider than 16:9: true = the flight HUD's panels move out to the screen edges; false = kept in the 16:9 centre.
 hud_edges = false
 
+; Expérimental. true : un shader nouveau est compilé en arrière-plan ; le jeu ne se fige pas, l'objet apparaît un instant plus tard.
+; Experimental. true: new shaders compile in the background; no freeze, the object appears a moment later.
+async_shaders = false
+
 ; Rendu interne à la résolution de sortie (true),
 ; ou à 50 % puis agrandi comme sur la console (false).
 native_resolution = true
@@ -402,6 +406,10 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         long n;
         if (parse_int(v, &n) && n >= 0 && n <= 100) g_settings.volume = (int)n;
         else HLOG("cfg", "%s: volume = '%s' invalid (0 to 100): ignored", src, v.c_str());
+    } else if (k == "async_shaders") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.async_shaders = b;
+        else HLOG("cfg", "%s: async_shaders = '%s' invalid (true or false): ignored", src, v.c_str());
     } else if (k == "hud_edges") {
         bool b;
         if (parse_bool(v, &b)) g_settings.hud_edges = b;
@@ -778,6 +786,7 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_ASPECT_RATIO")) apply("aspect_ratio", e, "RECOMP_ASPECT_RATIO");
     if (const char* e = getenv("RECOMP_CUTSCENE_BARS")) apply("cutscene_bars", e, "RECOMP_CUTSCENE_BARS");
     if (const char* e = getenv("RECOMP_HUD_EDGES")) apply("hud_edges", e, "RECOMP_HUD_EDGES");
+    if (const char* e = getenv("RECOMP_ASYNC_SHADERS")) apply("async_shaders", e, "RECOMP_ASYNC_SHADERS");
     if (const char* e = getenv("RECOMP_SHOW_FPS")) apply("show_fps", e, "RECOMP_SHOW_FPS");
     for (int i = 1; i + 1 < argc; i++) {
         std::string a = argv[i];

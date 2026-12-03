@@ -35,6 +35,9 @@ struct Settings {
     // HUD de vol aux bords de l'écran (hud_edges, écran plus large que 16:9) : les pièces des coins de la zone 16:9
     // sont décalées jusqu'aux bords (vk_render.cpp, decalage_hud) et le compteur d'images passe en bas à gauche.
     bool hud_edges = false;
+    // Shaders compilés en arrière-plan (async_shaders, sans bibliothèques de pipelines) : le jeu ne se fige plus au premier
+    // dessin d'un matériau nouveau ; l'objet apparaît quand son pipeline est prêt (vk_render.cpp, pipeline_differer).
+    bool async_shaders = false;
     // Volume du jeu (0 à 100) gardé dans recomp.ini quand aucun launcher ne le tient (macOS, ou jeu lancé directement) ;
     // RECOMP_VOLUME (donné par le launcher) passe devant. Le menu en jeu (F1) l'y écrit.
     int volume = 100;

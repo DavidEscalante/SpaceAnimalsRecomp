@@ -7840,6 +7840,10 @@ struct PipeKey {
     uint32_t topo;
     uint32_t origin;
 };
+// vrai sur les fils de pipe_file : sans le cache de pipelines commun, dont MoltenVK garde le verrou pendant toute la
+// compilation (les fils, et le fil du rendu, s'attendaient). Ces pipelines entrent dans pipelines.cache au lancement
+// suivant (pipelines_prechauffer).
+thread_local bool g_sans_cache_commun = false;
 VkPipeline creer_pipeline_graphique(const PipeKey& key, ShaderMod* vs, ShaderMod* fs, int nrt, const std::string& label,
                                     bool premier_plan) {
     VkPipeline pipe = VK_NULL_HANDLE;
@@ -7977,7 +7981,8 @@ VkPipeline creer_pipeline_graphique(const PipeKey& key, ShaderMod* vs, ShaderMod
             std::unique_ptr<Blocage> bl;
             if (premier_plan) bl = std::make_unique<Blocage>();   // (fil du rendu seulement : compteur du jeu)
             if (g.gpl && fs) pipe = gpl_pipeline(vs, fs, vi, ia.topology, rs.polygonMode, cbs, pri, ms.alphaToCoverageEnable);
-            else if (vkCreateGraphicsPipelines(g.dev, g.pcache, 1, &gp, nullptr, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+            else if (vkCreateGraphicsPipelines(g.dev, g_sans_cache_commun ? VK_NULL_HANDLE : g.pcache, 1, &gp, nullptr, &pipe) != VK_SUCCESS)
+                pipe = VK_NULL_HANDLE;
         }
         static const bool pipe_timing = getenv("RECOMP_PIPE_TIMING") != nullptr;
         if (pipe_timing)
@@ -8110,6 +8115,74 @@ void pipelines_prechauffer() {
              faits.load(), deja.load(), manques.load(),
              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }).detach();
+}
+
+// ---- pipelines compilés en arrière-plan (async_shaders)
+// Sans bibliothèques de pipelines, un matériau nouveau fige l'image le temps de sa compilation (secondes en entrant dans un
+// niveau). Ici le dessin est sauté et le pipeline confié à des fils : il est dessiné dès qu'il est prêt. Seulement pour ce
+// qui est redessiné à chaque image (pipeline_differable) : un dessin unique sauté serait perdu pour toujours.
+struct PipeTravail {
+    PipeKey key;
+    uint64_t kh;
+    ShaderMod *vs, *fs;
+    int nrt;
+    std::string label;
+};
+struct PipeFile {
+    std::mutex mx;
+    std::condition_variable cv;
+    std::deque<PipeTravail> file;
+    std::unordered_set<uint64_t> attendus;   // en file ou en cours (sous g_vk_lk)
+    uint64_t faits = 0, sautes = 0;          // (sous g_vk_lk)
+};
+PipeFile& pipe_file() {
+    static PipeFile* f = [] {   // jamais détruite : les fils l'attendent encore à la fermeture
+        PipeFile* p = new PipeFile;
+        for (int n = 0; n < 4; n++)
+            std::thread([p] {
+                g_sans_cache_commun = true;
+                for (;;) {
+                    PipeTravail t;
+                    {
+                        std::unique_lock<std::mutex> lk(p->mx);
+                        p->cv.wait(lk, [p] { return !p->file.empty(); });
+                        t = std::move(p->file.front());
+                        p->file.pop_front();
+                    }
+                    const auto t0 = std::chrono::steady_clock::now();
+                    VkPipeline pipe = creer_pipeline_graphique(t.key, t.vs, t.fs, t.nrt, t.label, false);
+                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    std::lock_guard<std::mutex> lk(g_vk_lk);
+                    if (!g.pipelines.count(t.kh)) {
+                        g.pipelines[t.kh] = pipe;
+                        g.pc_dirty++;
+                        if (pipe) pipeline_enregistrer(t.key, t.vs, t.fs, t.nrt);
+                    } else if (pipe) {
+                        vkDestroyPipeline(g.dev, pipe, nullptr);   // créé entre-temps (préparation du démarrage)
+                    }
+                    p->attendus.erase(t.kh);
+                    p->faits++;
+                    HLOG("vk", "pipeline compiled in the background in %.0f ms ('%s'): %llu so far, %llu draws waited", ms,
+                         t.label.c_str(), (unsigned long long)p->faits, (unsigned long long)p->sautes);
+                }
+            }).detach();
+        return p;
+    }();
+    return *f;
+}
+// Redessiné à chaque image : dessin testé en profondeur (scène, effets, ombres) dans une cible déjà employée aux images
+// précédentes (3 images sans trou). Les petits dessins (≤ 6 sommets) ne sont différés que s'ils n'écrivent pas la
+// profondeur : ce sont les particules (explosions, réacteurs), le gros des figements relevés le 2026-12-03 sur Sector Y.
+// Les effets plein écran, l'interface en 2D (sans profondeur) et les images fabriquées une seule fois restent synchrones.
+struct CibleSuivie {
+    uint64_t derniere = 0, depuis = 0;
+};
+bool pipeline_differable(const DrawCall& d, uint64_t cible, bool profondeur, bool ecrit_profondeur) {
+    static std::unordered_map<uint64_t, CibleSuivie> cibles;
+    CibleSuivie& c = cibles[cible];
+    if (g.cur_frame > c.derniere + 4) c.depuis = g.cur_frame;   // (cibles en alternance admises)
+    c.derniere = g.cur_frame;
+    return profondeur && g.cur_frame >= c.depuis + 3 && ((uint64_t)d.count * d.instances > 6 || !ecrit_profondeur);
 }
 
 void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
@@ -8483,9 +8556,20 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     const uint64_t kh = meme_cle ? 0 : hash_bloc((const uint8_t*)&key, sizeof key);
     VkPipeline pipe = meme_cle ? pipe_prec : VK_NULL_HANDLE;
     auto pit = meme_cle ? g.pipelines.end() : g.pipelines.find(kh);
+    // suivi des cibles à chaque dessin (pipeline_differable), avant de chercher le pipeline
+    const bool differable = settings().async_shaders && !g.gpl && pipeline_differable(d, ds ? s.depth : s.rt[0], ds != nullptr, ds && s.ds[1] != 0);
     if (meme_cle) {
     } else if (pit != g.pipelines.end()) {
         pipe = pit->second;
+    } else if (differable) {
+        PipeFile& f = pipe_file();
+        f.sautes++;
+        if (f.attendus.insert(kh).second) {
+            std::lock_guard<std::mutex> lk(f.mx);
+            f.file.push_back({key, kh, vs, fs, nrt, prog.label});
+            f.cv.notify_one();
+        }
+        return;
     } else {
         pipe = creer_pipeline_graphique(key, vs, fs, nrt, prog.label, true);
         g.pipelines[kh] = pipe;
