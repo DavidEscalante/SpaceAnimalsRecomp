@@ -810,7 +810,7 @@ void gfx_hdr_window() {
 }
 
 // macOS : écran de chargement par-dessus la fenêtre pendant la préparation des shaders (noir jusqu'à 1 à 2 min) : fond noir,
-// « LOADING SHADERS » et une barre en bas à droite et, s'il existe, un film en boucle (video, MP4) que macOS lit seul.
+// « LOADING SHADERS » et une barre en bas au milieu et, s'il existe, un film en boucle (video, MP4) que macOS lit seul.
 // Posé depuis le fil principal : rien du rendu du jeu n'est encore prêt. percent < 0 : barre vide. La demande en attente
 // lit toujours le dernier état voulu : un retrait ne peut pas être doublé par un affichage plus ancien.
 void gfx_loading(bool visible, int percent, const char* video) {
@@ -897,13 +897,13 @@ void gfx_loading(bool visible, int percent, const char* video) {
                              sel("playerLooperWithPlayer:templateItem:"), lecteur, element), sel("retain"));
                 oui(lecteur, sel("setMuted:"), 1);
                 void* images = avec(cls("AVPlayerLayer"), sel("playerLayerWithPlayer:"), lecteur);
-                cadre(images, sel("setFrame:"), tout);
+                cadre(images, sel("setFrame:"), {0, 0.11 * h, (double)w, (double)h});   // remonté : la barre est dessous
                 objet(racine, sel("addSublayer:"), images);
                 msg(lecteur, sel("play"));
                 HLOG("vk", "loading screen: film shown");
             }
-            // barre et texte en bas à droite (proportions de la maquette)
-            barre_x = 0.7485 * w, barre_l = 0.222 * w, barre_y = 0.065 * h, barre_h = std::max(3.0, 0.007 * h);
+            // barre et texte en bas au milieu
+            barre_l = 0.222 * w, barre_x = (w - barre_l) / 2, barre_y = 0.065 * h, barre_h = std::max(3.0, 0.007 * h);
             objet(racine, sel("addSublayer:"), calque({barre_x, barre_y, barre_l, barre_h}, couleur(40, 40, 42)));
             barre = calque({barre_x, barre_y, 0, barre_h}, couleur(30, 245, 170));
             objet(racine, sel("addSublayer:"), barre);
@@ -912,6 +912,7 @@ void gfx_loading(bool visible, int percent, const char* video) {
             cadre(texte, sel("setFrame:"), {barre_x, barre_y + barre_h + 0.008 * h, barre_l, corps * 1.3});
             objet(texte, sel("setString:"), chaine("LOADING SHADERS"));
             reel(texte, sel("setFontSize:"), corps);
+            objet(texte, sel("setAlignmentMode:"), chaine("center"));
             objet(texte, sel("setForegroundColor:"), couleur(40, 235, 170));
             reel(texte, sel("setContentsScale:"), ((double (*)(void*, void*))msg)(nsw, sel("backingScaleFactor")));
             objet(racine, sel("addSublayer:"), texte);
