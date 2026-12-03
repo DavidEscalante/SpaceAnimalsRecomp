@@ -6702,6 +6702,30 @@ float decalage_hud(const nvn::GfxState& s, const DrawCall& d, const std::string&
     return 0;
 }
 
+// Écrans composés en 16:9 depuis le bord gauche sur un écran plus large (chargement « Tactical Advice » : fond, texte,
+// logo et animation sur 2560 px d'un canevas de 3440 ; le fond noir derrière est déjà sur toute la largeur). Reconnus à
+// leur fond, exactement la zone 16:9 collée à gauche : lui et les pièces d'interface suivantes de l'image sont centrés.
+// Rend le déplacement en fraction de la largeur de l'image. Relevé le 2026-12-03 en 3440×1440.
+float centrage_16_9(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint64_t image) {
+    static uint64_t vue = ~0ull;
+    static bool centrer = false;
+    if (image != vue) vue = image, centrer = false;
+    if (d.kind != DrawCall::Elements || !s.ubo[0][0].addr || s.ubo[0][0].size < 40) return 0;
+    if (label.find("vui") == std::string::npos && label.find("ui_scanlines") == std::string::npos) return 0;
+    const float* c = (const float*)s.ubo[0][0].addr;
+    if (c[0] != -1.0f || c[1] != 1.0f || !(c[8] > 0) || !(c[9] < 0)) return 0;
+    const float largeur = 2.0f / c[8], hauteur = -2.0f / c[9], zone = hauteur * 16.0f / 9.0f, marge = (largeur - zone) / 2;
+    if (marge <= 1) return 0;
+    if (!centrer) {
+        float r[8];
+        if (d.count != 30 || label.find("vui.frag") == std::string::npos || !ui_rect(s, d, label, r, true)) return 0;
+        auto pres = [](float a, float b) { return std::fabs(a - b) < 6.0f; };
+        if (!pres(r[0], 0) || !pres(r[1], zone) || !pres(r[2], 0) || !pres(r[3], hauteur)) return 0;
+        centrer = true;
+    }
+    return marge / largeur;
+}
+
 bool user_skip(const std::string& label, const ShaderMod* a, const ShaderMod* b = nullptr) {
     static const std::vector<std::string> pats = [] {
         std::vector<std::string> v;
@@ -8869,6 +8893,8 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     Vk::Dyn& ye = g.dyn;
     if (sans_dyn) ye.vp_ok = ye.sc_ok = ye.st_ok = ye.bl_ok = ye.db_ok = false;
     if (settings().hud_edges) vp.x += decalage_hud(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
+    const float centrage = centrage_16_9(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
+    vp.x += centrage;
     if (!ye.vp_ok || memcmp(&ye.vp, &vp, sizeof vp)) vkCmdSetViewport(g.cb, 0, 1, &vp), ye.vp = vp, ye.vp_ok = true;
     VkRect2D sc;
     if (s.sc[2] > 0 && s.sc[3] > 0) {
@@ -8877,6 +8903,7 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     } else {
         sc = {{0, 0}, {W, H}};
     }
+    if (centrage != 0 && sc.extent.width < W) sc.offset.x += (int32_t)std::lround(centrage);   // découpe d'une pièce centrée
     if (!ye.sc_ok || memcmp(&ye.sc, &sc, sizeof sc)) vkCmdSetScissor(g.cb, 0, 1, &sc), ye.sc = sc, ye.sc_ok = true;
     if (!ye.st_ok || ye.sref != (uint32_t)s.stencil_ref || ye.svm != (uint32_t)s.stencil_vmask ||
         ye.swm != (uint32_t)s.stencil_wmask) {
