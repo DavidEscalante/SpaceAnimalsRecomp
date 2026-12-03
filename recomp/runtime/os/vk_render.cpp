@@ -6050,6 +6050,47 @@ bool pipelines_a_jour(const std::string& sig) {
 }
 
 void pipelines_prechauffer();
+#ifdef __APPLE__
+// Préparation des shaders avant la 1re image : écran noir de 5 à 100 s sous macOS. Tant que cet objet existe, un fil donne
+// l'avancement à l'écran de chargement (gfx_loading), après 1 s seulement. L'avancement de la lecture de pipelines.cache
+// vient du MoltenVK du jeu (recompPipelineCachePercent, heap_residency.patch) ; sans lui, la barre reste vide.
+// Le film de l'écran, facultatif, est lu dans loading/loading.mp4 à côté du jeu (fait par le joueur : non distribué).
+std::string film_chargement() { return exe_dir() + "loading/loading.mp4"; }
+struct AvancementEcran {
+    std::atomic<bool> fini{false};
+    std::thread fil;
+    AvancementEcran() {
+        fil = std::thread([this] {
+            int (*pct)() = nullptr;
+            if (void* mvk = dlopen((exe_dir() + "moltenvk/libMoltenVK.dylib").c_str(), RTLD_LAZY | RTLD_NOLOAD))
+                pct = (int (*)())dlsym(mvk, "recompPipelineCachePercent");
+            const std::string film = film_chargement();
+            const auto t0 = std::chrono::steady_clock::now();
+            int vu = -2;
+            long long s_vu = 0;
+            while (!fini) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                const long long s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count();
+                const int p = pct ? pct() : -1;
+                if (s / 10 != s_vu / 10) HLOG("vk", "loading shaders: %d %% after %lld s", p, s);
+                s_vu = s;
+                if (s < 1 || fini || p == vu) continue;
+                vu = p;
+                gfx_loading(true, p, film.c_str());
+            }
+        });
+    }
+    ~AvancementEcran() {
+        fini = true;
+        fil.join();
+    }
+};
+// retire l'écran de chargement à la sortie d'ensure_init, quel que soit le chemin
+struct FinChargement {
+    ~FinChargement() { gfx_loading(false, 0, nullptr); }
+};
+#endif
+
 void ensure_init() {
     if (g.ok || g.failed) return;
     if (getenv("RECOMP_NO_VULKAN")) {
@@ -6064,9 +6105,15 @@ void ensure_init() {
         HLOG("vk", "Vulkan initialization failed: GDI presentation");
         return;
     }
+#ifdef __APPLE__
+    FinChargement fin_chargement;
+#endif
     {   // Lu avant la première image : sous MoltenVK, un gros cache dont Metal n'a pas encore les shaders prend plus que
         // le délai du chien de garde du moteur (macOS, 2026-12-02 : écran noir puis arrêt, « pipeline cache: loaded » jamais écrit).
         Blocage bl;
+#ifdef __APPLE__
+        AvancementEcran avancement;
+#endif
         pcache_open();
     }
     pipelines_prechauffer();   // pipelines vus aux parties précédentes, préparés en arrière-plan
@@ -6100,6 +6147,9 @@ void ensure_init() {
         char b[96];
         snprintf(b, sizeof b, "compiling shaders %d %%", pct);
         gfx_status(b);
+#ifdef __APPLE__
+        gfx_loading(true, pct, film_chargement().c_str());
+#endif
     });
     if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(1)) pcache_write();   // c'était une compilation
 }

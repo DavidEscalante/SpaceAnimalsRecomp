@@ -827,6 +827,69 @@ index ef8ca60..d4b10fd 100644
  
  		addPresentedHandler(mtlDrwbl, presentInfo, signaler);
  
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 7eae64c..fd49166 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -16,6 +16,7 @@
+  * limitations under the License.
+  */
+ 
++#include <atomic>
+ #include "MVKPipeline.h"
+ #include "MVKCommandBuffer.h"
+ #include "MVKInlineObjectConstructor.h"
+@@ -2733,6 +2734,18 @@ static void setEmulatedReversedDepthViewportConfig(SPIRVToMSLConversionConfigura
+ 
+ // Loads any data indicated by the creation info.
+ // This is the compliment of the writeData() function. The two must be kept aligned.
++// recomp: share of the shader libraries of the pipeline cache being read that are done (each one compiles a Metal
++// library, which can take minutes the first time). Percent while a cache is being read, -1 otherwise; the game shows
++// it on screen. Counted in entries: the data can be much longer than the entries it holds.
++static std::atomic<int> g_recompCachePercent{-1};
++extern "C" __attribute__((visibility("default"))) int recompPipelineCachePercent() { return g_recompCachePercent.load(); }
++
++namespace {
++struct RecompCacheProgress {
++	~RecompCacheProgress() { g_recompCachePercent = -1; }
++};
++}
++
+ void MVKPipelineCache::readData(const VkPipelineCacheCreateInfo* pCreateInfo) {
+ #if MVK_USE_CEREAL
+ 	try {
+@@ -2767,8 +2780,31 @@ static void setEmulatedReversedDepthViewportConfig(SPIRVToMSLConversionConfigura
+ 		reader(pcUUID);			// Pipeline cache UUID
+ 		if ( !mvkAreEqual(pcUUID, dvcProps.pipelineCacheUUID, VK_UUID_SIZE) ) { return; }
+ 
++		// recomp: first count the entries from a second reader (reading them is cheap, compiling them is not).
++		uint32_t total = 0, read = 0;
++		try {
++			mvk::membuf cmb((char*)pCreateInfo->pInitialData, byteCount);
++			istream cs(&cmb);
++			cereal::BinaryInputArchive counter(cs);
++			uint32_t word;
++			uint8_t uuid[VK_UUID_SIZE];
++			counter(word); counter(word); counter(word); counter(word); counter(uuid);	// header, as above
++			for (;;) {
++				counter(word);
++				if (word != MVKPipelineCacheEntryTypeShaderLibrary) { break; }
++				MVKShaderModuleKey key;
++				SPIRVToMSLConversionConfiguration config;
++				SPIRVToMSLConversionResultInfo info;
++				MVKCompressor<std::string> msl;
++				counter(key); counter(config); counter(info); counter(msl);
++				total++;
++			}
++		} catch (cereal::Exception&) {}
++
++		RecompCacheProgress progress;
+ 		bool done = false;
+ 		while ( !done ) {
++			if (total) { g_recompCachePercent = int(read++ * 100 / total); }
+ 			reader(cacheEntryType);
+ 			switch (cacheEntryType) {
+ 				case MVKPipelineCacheEntryTypeShaderLibrary: {
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
 index dec4b45..cc15a57 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
