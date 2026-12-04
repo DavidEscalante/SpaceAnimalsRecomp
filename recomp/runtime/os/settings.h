@@ -168,8 +168,12 @@ struct Settings {
     // mouse_steer_center : retour du stick au centre, 0 aucun, 1 doux, 2 vif. steer_left… : action de chaque entrée de
     // la souris dans ce mode (comme mouse_buttons) ; par défaut A (tir), Y (bombe), − (vue), B (frein), X (accélération),
     // croix haut (looping) et bas (demi-tour). Maj gauche et Espace, si aucune action ne les a : accélération et frein.
-    bool mouse_steer = false;
-    int mouse_steer_center = 1;
+#ifdef __APPLE__
+    bool mouse_steer = true;
+#else
+    bool mouse_steer = false;   // écrit pour macOS seulement
+#endif
+    int mouse_steer_center = 2;
     int8_t steer_buttons[M_NB] = {K_A, K_Y, K_MINUS, K_B, K_X, K_UP, K_DOWN};
     // touche qui rend le curseur de Windows (scancode et modificateurs, comme keys ; 0 : aucune) ; un clic dans l'image
     // le reprend. F9 par défaut.

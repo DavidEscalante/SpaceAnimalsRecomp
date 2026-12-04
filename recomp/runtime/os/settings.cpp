@@ -233,8 +233,8 @@ const char* const kClePilotage = R"(
 ; slow or quick. steer_left (a), steer_right (y), steer_middle (minus), steer_back (b), steer_forward (x),
 ; steer_wheel_up (up), steer_wheel_down (down): action of each mouse input. Left Shift boosts (x) and Space brakes (b)
 ; when no action has these keys. F9 (mouse_release) frees the cursor.
-mouse_steer = false
-mouse_steer_center = slow
+mouse_steer = true
+mouse_steer_center = quick
 )";
 
 // Apparu après la 1.0.3 (FSR d'AMD, 2026-11-12)

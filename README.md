@@ -143,7 +143,7 @@ your remapping; the icons are drawn by the port. **F1 → Game → Button prompt
 
 - Stick response: Original (as before), Precise, Linear, Quick or **Custom**, a curve you draw with three points (the
   game's input at a quarter, half and three quarters of the stick's travel), with an adjustable deadzone and outer limit.
-- **Mouse** (F1 → Controls → Keys · Mouse, off by default):
+- **Mouse** (F1 → Controls → Keys · Mouse; on macOS **Steer the ship** with a **Quick** return to centre is the default):
   - **Steer the ship** (takes effect at once): the mouse pushes the left stick, so you fly in every view. Left click
     fires, right click bombs, middle click changes view, the wheel somersaults (up) and U-turns (down), Left Shift
     boosts, Space brakes, Q / E tilt. Sensitivity and how the stick returns to the centre are set next to it.
