@@ -37,7 +37,12 @@ struct Settings {
     bool hud_edges = false;
     // Shaders compilés en arrière-plan (async_shaders, sans bibliothèques de pipelines) : le jeu ne se fige plus au premier
     // dessin d'un matériau nouveau ; l'objet apparaît quand son pipeline est prêt (vk_render.cpp, pipeline_differer).
+    // Actif d'office sous macOS, où chaque pipeline nouveau fige sinon l'image (MoltenVK sans bibliothèques).
+#ifdef __APPLE__
+    bool async_shaders = true;
+#else
     bool async_shaders = false;
+#endif
     // Volume du jeu (0 à 100) gardé dans recomp.ini quand aucun launcher ne le tient (macOS, ou jeu lancé directement) ;
     // RECOMP_VOLUME (donné par le launcher) passe devant. Le menu en jeu (F1) l'y écrit.
     int volume = 100;

@@ -54,8 +54,13 @@ hud_edges = false
 
 ; Expérimental. true : un shader nouveau est compilé en arrière-plan ; le jeu ne se fige pas, l'objet apparaît un instant plus tard.
 ; Experimental. true: new shaders compile in the background; no freeze, the object appears a moment later.
-async_shaders = false
-
+)"
+#ifdef __APPLE__   // actif d'office sous macOS (settings.h)
+"async_shaders = true\n"
+#else
+"async_shaders = false\n"
+#endif
+R"(
 ; HDR (expérimental). auto : sous macOS, quand l'écran est en HDR au lancement. true ou false pour l'imposer.
 ; HDR (experimental). auto: on macOS, when the screen is in HDR at start. true or false to force it.
 hdr = auto

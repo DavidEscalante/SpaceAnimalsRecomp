@@ -28,8 +28,8 @@ This is not an official release. Whether it goes into the original project is be
 - **Up to 120 fps** at the screen's own resolution (3440×1440 tested), with no upscaler.
 - **Ultrawide:** a full-width picture, an optional flight HUD at the screen edges, and a centred loading screen and
   mission report.
-- **Fewer freezes** on new effects: shaders recorded in play are prepared when the game is built, and others can be
-  compiled in the background (optional).
+- **Fewer freezes** on new effects: shaders recorded in play are prepared when the game is built, and others are
+  compiled in the background.
 - **HDR** (experimental), switched on by itself when the screen is in HDR, and optional removal of the cutscene black
   bars.
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
@@ -55,7 +55,7 @@ All figures come from the computer above, at 3440×1440, 100% render scale, a 12
 - **Challenge mode:** 12 maps played unattended (invincible, one-hit bosses) averaged 115.7 to 118.9 fps, except
   Venom 2 at 109.7, whose slowest parts are cutscenes. No freeze lasted more than half a second; most shaders were
   already compiled. Macbeth was only measured on its opening.
-- **First time something appears:** its shader has to be compiled. With `async_shaders = true`, on the first 4 minutes
+- **First time something appears:** its shader has to be compiled. With `async_shaders = true` (the default on macOS), on the first 4 minutes
   of Sector Y with every shader treated as new (measured once with each setting), time frozen went from 79 s to 13 s
   and freezes over a second from 18 to 4.
 - **With the shipped shader list:** the same stretch, again with nothing saved by macOS and with the list prepared before
@@ -100,8 +100,9 @@ export RECOMP_OUTILS_DU_PC=1 VK_DRIVER_FILES=/usr/local/etc/vulkan/icd.d/MoltenV
 recomp/launcher/mac/make_app.sh "/full/path/to/your-copy.nup"
 ```
 
-The build also prepares the shader combinations in `recomp/launcher/mac/pipelines_seen.bin`, recorded in play on the
-computer above (shader fingerprints and drawing settings, no game code). This took about 4½ minutes there.
+The build also prepares the shader combinations in `recomp/launcher/mac/pipelines_seen.bin`, recorded on the
+computer above in play and in unattended runs without a window (shader fingerprints and drawing settings, no game
+code). This takes about 5 minutes there.
 
 The first start can take a few minutes while macOS compiles the shaders; the loading screen shows how far it is.
 
@@ -119,7 +120,7 @@ for the common ones. The settings below, which matter most on this port, are edi
 | `aspect_ratio = auto` | Fill a wider screen (`16:9`, `auto`, `21:9`…) | `16:9` |
 | `hud_edges = true` | Flight HUD out to the edges on a wider screen | `false` |
 | `cutscene_bars = false` | Remove the black bars in cutscenes | `true` |
-| `async_shaders = true` | Compile new shaders in the background | `false` |
+| `async_shaders = true` | Compile new shaders in the background | `true` on macOS |
 | `hdr = auto` | HDR picture when the screen is in HDR (`auto`, `true`, `false`); also in the F1 menu | `auto` |
 
 ### Ultrawide
@@ -133,8 +134,9 @@ out in 16:9 from the left edge, are always centred.
 
 The first time a material appears, the picture normally freezes while its shader compiles. What the shipped list holds is
 prepared in advance, and your own game adds to it as you play. For the rest, with `async_shaders = true`
-the game keeps running, so the object or effect appears a moment later instead. Full-screen effects, 2D graphics and the
-first frames of a level are still compiled immediately.
+(the default on macOS) the game keeps running, so the object or effect appears a moment later instead. Full-screen
+effects, 2D graphics and the first frames of a level are still compiled immediately. Set it to `false` to have everything
+appear on time, with the freezes. A `recomp.ini` created by an earlier build still says `false`: change it there.
 
 ### Loading screen
 
@@ -182,8 +184,8 @@ defaults:
 - Some backgrounds are still made for 16:9: in the Corneria intro, sky shows at the sides of the picture.
 - The ultrawide changes were checked on the Challenge mode maps unlocked on the test save; co-op, the pause menu and
   underwater levels were not checked.
-- The shader list covers the places played on one Mac, with HDR off; other places, and probably HDR, still compile shaders
-  the first time.
+- The shader list covers what one Mac has played, with HDR off, including one campaign route and 12 Challenge levels run
+  unattended. Other routes, training, multiplayer and probably HDR still compile shaders the first time.
 - Background shader compiling: how noticeable the late appearance is has not been judged over long play.
 - HDR was tried on one 400-nit screen. The screen is only checked at start: turning HDR on or off in macOS, or moving
   the window to another screen, takes effect at the next start. See-through parts of the menu are blended only
