@@ -32,6 +32,8 @@ void gfx_count_frame(uint64_t frame);
 // écran virtuel (hle_gfx.cpp) : période de vblank en ticks du compteur invité (31,25 MHz), image affichée à un vblank
 uint64_t vi_vblank_period();
 void gfx_screen_size(int* w, int* h);   // résolution de l'écran principal de l'hôte
+// taille de l'écran annoncé au jeu (que la 3D remplit à 100 %) pour une valeur du réglage resolution (menu)
+void display_size_pour(int resolution, int* w, int* h);
 void vi_frame_displayed(uint64_t frame, uint64_t queued_tick, uint64_t shown_tick);                  // compteur img/s quand Vulkan présente
 
 // Entrées hôte (input.cpp) : clavier (si la fenêtre a le focus) + première manette XInput,

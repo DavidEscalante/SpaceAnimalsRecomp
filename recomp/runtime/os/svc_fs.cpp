@@ -50,7 +50,7 @@ constexpr uint32_t FS_PATH_NOT_FOUND = MakeResult(2, 1), FS_PATH_EXISTS = MakeRe
 std::vector<std::pair<std::string, std::string>> recomp_cvars() {
     std::vector<std::pair<std::string, std::string>> v;
     double echelle = dlss::echelle_dlss();
-    if (echelle <= 0) echelle = std::clamp(settings().render_scale, 67, 100) / 100.0;
+    if (echelle <= 0) echelle = std::clamp(settings().render_scale, kEchelleMin, 100) / 100.0;
     // écrit en entiers : "%.4f" suit la locale du processus, et donnait « 1,0000 » (illisible pour le moteur, scène 3D
     // noire) quand SDL l'avait passée à celle d'un système non anglais (X11). Même texte qu'avant avec un point.
     char e[24];

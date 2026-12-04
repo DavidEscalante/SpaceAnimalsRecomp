@@ -4249,3 +4249,21 @@ version is described in `docs/LINUX.md`. PR #52 (HDR, ultrawide) is not part of 
   without it (the "fps" lines of the log are enough).
 - **Not tested**: the menu seen on screen with these adaptations, a controller (menu, launcher, questions), mouse
   mode with the menu open, the menu on Linux with a keyboard or a controller, the installed .deb, an AMD card, Wayland.
+
+## macOS: MetalFX in place of DLSS and FSR (2026-12-04)
+
+- `runtime/os/metalfx.cpp` (game side) and `metalfx_metal.mm` (Metal side), behind the `dlss.h` functions, so the hook
+  in `dlss_taa` / `dlss_agrandir` is unchanged. Setting `metalfx = off|native|quality|balanced|performance`
+  (`RECOMP_METALFX`).
+- MoltenVK patch: `vkCmdEncodeMetalRECOMP` runs a callback with the `MTLCommandBuffer` and the images' `MTLTexture`s at
+  that point of the command buffer. Not Vulkan; absent from any other MoltenVK, then MetalFX stays off.
+- Conventions measured with synthetic pictures: jitter and motion vectors are passed exactly as DLSS takes them; depth
+  reversed, `Depth32Float_Stencil8` accepted; output 1 to 2 times the input (no ultra performance mode).
+- RX 6950 XT, 3440x1440, heaviest briefing shots, vsync off: off 76-80 fps, native 63-66, quality 89-98,
+  performance 97-104. Native costs more than the game's own TAA.
+- `RECOMP_SNAPSHOT_FULL` gives speckled, ghosted pictures on this Mac whatever the upscaler (half-size snapshots are
+  fine); copying the presented image straight to the readback buffer avoids it.
+- 3D rendering is a 1% slider (macOS 50-100, `kEchelleMin`); greyed "Set by MetalFX" on quality/balanced/performance.
+  With `metalfx = native` and `render_scale` below 100, `mfx::echelle()` returns that scale so MetalFX does the
+  enlarging (menu label "Custom"). The engine rounds the render size to the nearest pixel (3440x1440 at 69%: 2374x994).
+  The FPS counter reads `mfx::en_service()` (sizes of the last evaluation, hidden after 0.5 s without one).

@@ -80,6 +80,7 @@ inline void* GetProcAddress(HMODULE m, const char* nom) { return dlsym(m, nom); 
 #include "scanline.h"
 #include "dlss.h"
 #include "fsr.h"
+#include "metalfx.h"
 #include "dlss_spirv.h"
 #include "menu.h"
 #include "menu_vk.h"
@@ -1419,6 +1420,7 @@ bool init(HWND hwnd) {
     vkGetDeviceQueue(g.dev, g.qf, 0, &g.q);
     if (avec_dlss) dlss::init(g.inst, g.pd, g.dev, vkGetInstanceProcAddr, vkGetDeviceProcAddr);
     if (hwnd && !dlss::pret()) fsr::init(g.pd, g.dev, vkGetDeviceProcAddr);   // FSR d'AMD, s'il est demandé (fsr.cpp)
+    if (hwnd && !dlss::pret()) mfx::init(g.dev, vkGetDeviceProcAddr);   // MetalFX de macOS (metalfx.cpp)
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT hp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     p2.pNext = &hp;

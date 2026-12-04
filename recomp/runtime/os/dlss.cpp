@@ -32,6 +32,7 @@
 
 #include "dlss.h"
 #include "fsr.h"
+#include "metalfx.h"
 
 #include <cctype>
 #include <cstdio>
@@ -435,7 +436,16 @@ bool dlss_prevu() {
     return p;
 }
 
-const char* technique() { return !g.pret && fsr::pret() ? "FSR" : "DLSS"; }
+// Ce qui sert quand le DLSS ne sert pas : le FSR d'AMD, ou MetalFX sous macOS (metalfx.cpp).
+#ifdef __APPLE__
+namespace repli = hos::mfx;
+constexpr const char* kNomRepli = "MetalFX";
+#else
+namespace repli = hos::fsr;
+constexpr const char* kNomRepli = "FSR";
+#endif
+
+const char* technique() { return !g.pret && repli::pret() ? kNomRepli : "DLSS"; }
 
 double echelle_dlss() {
     static const double e = [] {
@@ -445,7 +455,7 @@ double echelle_dlss() {
         // render_scale avec son anticrénelage (une carte RTX dont le pilote refuse le DLSS ne se voit qu'à
         // l'initialisation de NGX : rendu à cette échelle avec l'anticrénelage du jeu, que le journal signale)
         if (dlss_prevu()) return mode >= 2 && mode <= 5 ? echelles[mode] : 0.0;   // DLAA : rendu natif
-        return fsr::echelle();   // FSR d'AMD s'il est demandé (fsr.cpp), sinon 0 : render_scale
+        return repli::echelle();   // FSR d'AMD s'il est demandé (fsr.cpp), sinon 0 : render_scale
     }();
     return e;
 }
@@ -553,23 +563,23 @@ bool init(VkInstance inst, VkPhysicalDevice pd, VkDevice dev, PFN_vkGetInstanceP
     return true;
 }
 
-bool pret() { return g.pret || fsr::pret(); }
+bool pret() { return g.pret || repli::pret(); }
 
 void couper(const char* raison) {
-    if (!g.pret) return fsr::couper(raison);
+    if (!g.pret) return repli::couper(raison);
     g.pret = false;
     HLOG("dlss", "DLSS stopped for this session (%s): the game's anti-aliasing is back", raison);
 }
 
-const char* description() { return !g.pret && fsr::pret() ? fsr::description() : g.desc; }
+const char* description() { return !g.pret && repli::pret() ? repli::description() : g.desc; }
 
 bool fonction_prete(uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
-    if (!g.pret && fsr::pret()) return fsr::fonction_prete(rw, rh, ow, oh);
+    if (!g.pret && repli::pret()) return repli::fonction_prete(rw, rh, ow, oh);
     return g.fonction && g.cree_rw == rw && g.cree_rh == rh && g.ow == ow && g.oh == oh;
 }
 
 void menage(uint64_t fini) {
-    fsr::menage(fini);
+    repli::menage(fini);
     for (size_t i = 0; i < g.a_liberer.size();) {
         if (g.a_liberer[i].first > fini) {
             i++;
@@ -581,7 +591,7 @@ void menage(uint64_t fini) {
 }
 
 bool evaluer(VkCommandBuffer cb, const Evaluation& e, uint64_t serie) {
-    if (!g.pret) return fsr::evaluer(cb, e, serie);   // FSR d'AMD, s'il sert (sinon faux)
+    if (!g.pret) return repli::evaluer(cb, e, serie);   // FSR d'AMD, s'il sert (sinon faux)
     const uint32_t ow = e.sortie.w, oh = e.sortie.h;
     if (e.rw < 32 || e.rh < 32 || ow < 32 || oh < 32) return false;   // taille minimale de NGX
     // qualité d'après le rapport des tailles : DLAA si elles sont égales

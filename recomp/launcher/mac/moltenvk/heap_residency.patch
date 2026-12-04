@@ -1,3 +1,78 @@
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdDebug.h b/MoltenVK/MoltenVK/Commands/MVKCmdDebug.h
+index 85f6d38..23fdb5a 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDebug.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDebug.h
+@@ -90,3 +90,31 @@ void mvkPushDebugGroup(id<MTLCommandBuffer> mtlCmdBuffer, NSString* name);
+ 
+ void mvkPopDebugGroup(id<MTLCommandBuffer> mtlCmdBuffer);
+ 
++
++#pragma mark -
++#pragma mark MVKCmdRecompEncode
++
++// [SpaceAnimalsRecomp patch] Lets the game encode its own Metal work (MetalFX upscaling) at this point of a Vulkan
++// command buffer: Metal command buffer plus the Metal textures of a few images (vkCmdEncodeMetalRECOMP, vulkan.mm).
++typedef void (*MVKRecompEncodeFn)(void* mtlCommandBuffer, void* const* mtlTextures, uint32_t textureCount, const void* data);
++
++class MVKCmdRecompEncode : public MVKCommand {
++
++public:
++	VkResult setContent(MVKCommandBuffer* cmdBuff, MVKRecompEncodeFn fn, uint32_t imageCount, const VkImage* pImages,
++						uint32_t dataSize, const void* pData);
++
++	void encode(MVKCommandEncoder* cmdEncoder) override;
++
++protected:
++	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
++
++	static constexpr uint32_t kMaxImages = 4;
++	static constexpr uint32_t kMaxData = 128;
++	MVKRecompEncodeFn _fn = nullptr;
++	VkImage _images[kMaxImages] = {};
++	uint32_t _imageCount = 0;
++	alignas(8) uint8_t _data[kMaxData] = {};
++
++};
++
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdDebug.mm b/MoltenVK/MoltenVK/Commands/MVKCmdDebug.mm
+index 9936a2e..973c4a1 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDebug.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDebug.mm
+@@ -19,6 +19,7 @@
+ #include "MVKCmdDebug.h"
+ #include "MVKCommandBuffer.h"
+ #include "MVKCommandPool.h"
++#include "MVKImage.h"
+ 
+ #pragma mark -
+ #pragma mark MVKCmdDebugMarker
+@@ -74,3 +75,26 @@
+ void MVKCmdDebugMarkerInsert::encode(MVKCommandEncoder* cmdEncoder) {
+ 	[cmdEncoder->getMTLEncoder() insertDebugSignpost: _markerName];
+ }
++
++
++#pragma mark -
++#pragma mark MVKCmdRecompEncode
++
++// [SpaceAnimalsRecomp patch]
++VkResult MVKCmdRecompEncode::setContent(MVKCommandBuffer* cmdBuff, MVKRecompEncodeFn fn, uint32_t imageCount,
++										const VkImage* pImages, uint32_t dataSize, const void* pData) {
++	if (!fn || imageCount > kMaxImages || dataSize > kMaxData) { return VK_ERROR_INITIALIZATION_FAILED; }
++	_fn = fn;
++	_imageCount = imageCount;
++	for (uint32_t i = 0; i < imageCount; i++) { _images[i] = pImages[i]; }
++	memcpy(_data, pData, dataSize);
++	return VK_SUCCESS;
++}
++
++void MVKCmdRecompEncode::encode(MVKCommandEncoder* cmdEncoder) {
++	cmdEncoder->endCurrentMetalEncoding();
++	void* textures[kMaxImages] = {};
++	for (uint32_t i = 0; i < _imageCount; i++) { textures[i] = (void*)((MVKImage*)_images[i])->getMTLTexture(0); }
++	_fn((void*)cmdEncoder->_mtlCmdBuffer, textures, _imageCount, _data);
++}
++
 diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm b/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
 index 9092954..c20420f 100644
 --- a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
@@ -431,6 +506,18 @@ index 53e45b9..380f396 100644
  	[plDesc release];																// temp release
  	[mtlFunc release];																// temp release
      return cps;
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandTypePools.def b/MoltenVK/MoltenVK/Commands/MVKCommandTypePools.def
+index 423fef1..f07bcf4 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandTypePools.def
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandTypePools.def
+@@ -143,6 +143,7 @@ MVK_CMD_TYPE_POOL(PushDescriptorSetWithTemplate)
+ MVK_CMD_TYPE_POOL(DebugMarkerBegin)
+ MVK_CMD_TYPE_POOL(DebugMarkerEnd)
+ MVK_CMD_TYPE_POOL(DebugMarkerInsert)
++MVK_CMD_TYPE_POOL(RecompEncode)
+ MVK_CMD_TYPE_POOLS_FROM_THRESHOLD(WaitEvents, 1)
+ MVK_CMD_TYPE_POOL(SetEvent)
+ MVK_CMD_TYPE_POOL_LAST(ResetEvent)
 diff --git a/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm b/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm
 index 3787d6b..6476f84 100644
 --- a/MoltenVK/MoltenVK/Commands/MVKMTLBufferAllocation.mm
@@ -827,6 +914,30 @@ index ef8ca60..d4b10fd 100644
  
  		addPresentedHandler(mtlDrwbl, presentInfo, signaler);
  
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKInstance.mm b/MoltenVK/MoltenVK/GPUObjects/MVKInstance.mm
+index 757fe16..fdfaeb8 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKInstance.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKInstance.mm
+@@ -27,6 +27,10 @@
+ 
+ #include <string_view>
+ 
++// [SpaceAnimalsRecomp patch] defined in vulkan.mm
++extern "C" void vkCmdEncodeMetalRECOMP(VkCommandBuffer, void (*)(void*, void* const*, uint32_t, const void*), uint32_t,
++									   const VkImage*, uint32_t, const void*);
++
+ using namespace std;
+ 
+ 
+@@ -788,6 +792,8 @@
+ 	ADD_DVC_EXT_ENTRY_POINT(vkGetMemoryHostPointerPropertiesEXT, EXT_EXTERNAL_MEMORY_HOST);
+ 	ADD_DVC_EXT_ENTRY_POINT(vkSetHdrMetadataEXT, EXT_HDR_METADATA);
+ 	ADD_DVC_EXT_ENTRY_POINT(vkExportMetalObjectsEXT, EXT_METAL_OBJECTS);
++	// [SpaceAnimalsRecomp patch]
++	ADD_DVC_ENTRY_POINT(vkCmdEncodeMetalRECOMP);
+ 	ADD_DVC_EXT_ENTRY_POINT(vkGetPhysicalDeviceMultisamplePropertiesEXT, EXT_SAMPLE_LOCATIONS);
+ 	ADD_DVC_EXT_ENTRY_POINT(vkCmdSetSampleLocationsEXT, EXT_SAMPLE_LOCATIONS);
+ 	ADD_DVC_EXT_ENTRY_POINT(vkReleaseSwapchainImagesEXT, EXT_SWAPCHAIN_MAINTENANCE_1);
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
 index 7eae64c..fd49166 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
@@ -964,3 +1075,31 @@ index dec4b45..cc15a57 100644
  }
  
  template <size_t N>
+diff --git a/MoltenVK/MoltenVK/Vulkan/vulkan.mm b/MoltenVK/MoltenVK/Vulkan/vulkan.mm
+index b15fe5e..4f8fa33 100644
+--- a/MoltenVK/MoltenVK/Vulkan/vulkan.mm
++++ b/MoltenVK/MoltenVK/Vulkan/vulkan.mm
+@@ -4316,6 +4316,23 @@ MVK_PUBLIC_VULKAN_SYMBOL VkResult vkCreateMetalSurfaceEXT(
+ }
+ 
+ 
++#pragma mark -
++#pragma mark SpaceAnimalsRecomp patch: the game's own Metal work inside a command buffer (not part of Vulkan)
++
++extern "C" MVK_PUBLIC_VULKAN_SYMBOL void vkCmdEncodeMetalRECOMP(
++	VkCommandBuffer                             commandBuffer,
++	MVKRecompEncodeFn                           fn,
++	uint32_t                                    imageCount,
++	const VkImage*                              pImages,
++	uint32_t                                    dataSize,
++	const void*                                 pData) {
++
++	MVKTraceVulkanCallStart();
++	MVKAddCmd(RecompEncode, commandBuffer, fn, imageCount, pImages, dataSize, pData);
++	MVKTraceVulkanCallEnd();
++}
++
++
+ #pragma mark -
+ #pragma mark VK_EXT_metal_objects extension
+ 

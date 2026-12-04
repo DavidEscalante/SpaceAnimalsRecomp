@@ -73,7 +73,7 @@ DEPENDANCES = {
                                 "recomp/lots.txt",
                                 "recomp/a64/*.py", "recomp/runtime/*.h"]),
     "lier": (["recompiler"], ["recomp/link.py", "recomp/plateforme.py", "recomp/runtime/*.cpp", "recomp/runtime/os/*.cpp",
-                              "recomp/runtime/os/*.h",
+                              "recomp/runtime/os/*.h", "recomp/runtime/os/*.mm",
                               # Dear ImGui (menu en jeu), compilée avec le runtime par link.py
                               "recomp/runtime/third_party/imgui/*.cpp", "recomp/runtime/third_party/imgui/*.h",
                               "recomp/runtime/third_party/imgui/backends/*"]),

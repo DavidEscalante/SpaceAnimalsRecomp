@@ -71,6 +71,8 @@ def main():
     rt = [os.path.join(build.RUNTIME, "runtime.cpp"), os.path.join(build.RUNTIME, "fp.cpp")]
     osdir = os.path.join(build.RUNTIME, "os")
     rt += sorted(os.path.join(osdir, f) for f in os.listdir(osdir) if f.endswith(".cpp"))
+    if plateforme.MAC:   # Objective-C++ : MetalFX (os/metalfx_metal.mm)
+        rt += sorted(os.path.join(osdir, f) for f in os.listdir(osdir) if f.endswith(".mm"))
     rt += IMGUI_SOURCES
     rtobj = os.path.join(FULL, "rt")
     os.makedirs(rtobj, exist_ok=True)
@@ -99,7 +101,8 @@ def main():
         futs = []
         for s in rt:
             o = os.path.join(rtobj, os.path.splitext(os.path.basename(s))[0] + ".o")
-            futs.append((s, o, ex.submit(build.compile_one, cxx, s, o, flags_imgui if s in IMGUI_SOURCES else flags)))
+            propres = flags_imgui if s in IMGUI_SOURCES else flags + ["-fobjc-arc"] if s.endswith(".mm") else flags
+            futs.append((s, o, ex.submit(build.compile_one, cxx, s, o, propres)))
         for s, o, f in futs:
             _, err = f.result()
             if err:
@@ -176,6 +179,8 @@ def main():
             cmd = [c for c in cmd if not c.startswith("-Wl,-rpath,$ORIGIN")]
             cmd += ["-Wl,-rpath,@executable_path/../Frameworks", "-Wl,-rpath,@executable_path"]
             cmd += (["-Wl,-rpath," + lib] if lib else [])
+            for f in ("Foundation", "Metal", "MetalFX"):
+                cmd += ["-framework", f]
     env = None
     if plateforme.LINUX:
         # cache de zig de l'édition de liens (libc++ compilée une fois) : le nôtre, pas ~/.cache/zig de l'utilisateur.

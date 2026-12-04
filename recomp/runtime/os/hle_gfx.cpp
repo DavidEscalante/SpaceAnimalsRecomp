@@ -83,31 +83,39 @@ const uint32_t kDisplayW[4] = {1280, 1920, 2560, 3840}, kDisplayH[4] = {720, 108
 // tampons le contiennent (3440×1440 → tampons 3840×2160). 2026-11-29 : avec le mode 1440p, le moteur prenait d'abord
 // 3440×1440 puis revenait à 2560×1440 ; ses variables render.present_resolution_* restent sans effet.
 struct Ecran { uint32_t w, h; int mode; };
+// Écran annoncé pour une valeur du réglage resolution et un écran d'hôte de sw × sh ; sans autre effet (le menu s'en
+// sert aussi : display_size_pour).
+static Ecran ecran_pour(int v, int sw, int sh) {
+    if (v <= 0)   // auto : plus grand mode qui tient dans l'écran principal de l'hôte
+        v = sw >= 3840 && sh >= 2160 ? 2160 : sw >= 2560 && sh >= 1440 ? 1440 : sw >= 1920 && sh >= 1080 ? 1080 : 720;
+    int mode = v >= 2160 ? 3 : v >= 1440 ? 2 : v >= 1080 ? 1 : 0;
+    Ecran r{kDisplayW[mode], kDisplayH[mode], mode};
+    int aw = settings().aspect_w, ah = settings().aspect_h;
+    if (aw <= 0 || ah <= 0) aw = sw, ah = sh;   // auto : format de l'écran
+    if (aw > 0 && ah > 0 && (int64_t)aw * 9 > (int64_t)ah * 16 + ah / 8) {   // nettement plus large que 16:9
+        uint32_t h = kDisplayH[mode];
+        uint32_t w = (uint32_t)(((uint64_t)h * aw / ah + 4) / 8 * 8);
+        if (w > kDisplayW[3]) {   // trop large même pour les tampons 2160p : hauteur réduite
+            w = kDisplayW[3];
+            h = (uint32_t)(((uint64_t)w * ah / aw) / 8 * 8);
+        }
+        int m = 0;
+        while (m < 3 && (kDisplayW[m] < w || kDisplayH[m] < h)) m++;
+        r = {w, h, m};
+    }
+    return r;
+}
 static Ecran ecran_annonce() {
     static const Ecran e = [] {
-        int v = settings().resolution;   // recomp.ini : resolution (0 = auto)
         int sw = 0, sh = 0;
         gfx_screen_size(&sw, &sh);
-        if (v <= 0)   // auto : plus grand mode qui tient dans l'écran principal de l'hôte
-            v = sw >= 3840 && sh >= 2160 ? 2160 : sw >= 2560 && sh >= 1440 ? 1440 : sw >= 1920 && sh >= 1080 ? 1080 : 720;
-        int mode = v >= 2160 ? 3 : v >= 1440 ? 2 : v >= 1080 ? 1 : 0;
-        Ecran r{kDisplayW[mode], kDisplayH[mode], mode};
+        const Ecran r = ecran_pour(settings().resolution, sw, sh);   // recomp.ini : resolution (0 = auto)
         int aw = settings().aspect_w, ah = settings().aspect_h;
-        if (aw <= 0 || ah <= 0) aw = sw, ah = sh;   // auto : format de l'écran
-        if (aw > 0 && ah > 0 && (int64_t)aw * 9 > (int64_t)ah * 16 + ah / 8) {   // nettement plus large que 16:9
-            uint32_t h = kDisplayH[mode];
-            uint32_t w = (uint32_t)(((uint64_t)h * aw / ah + 4) / 8 * 8);
-            if (w > kDisplayW[3]) {   // trop large même pour les tampons 2160p : hauteur réduite
-                w = kDisplayW[3];
-                h = (uint32_t)(((uint64_t)w * ah / aw) / 8 * 8);
-            }
-            int m = 0;
-            while (m < 3 && (kDisplayW[m] < w || kDisplayH[m] < h)) m++;
-            r = {w, h, m};
-            HLOG("gfx", "aspect ratio %d:%d: virtual display %ux%u (buffers of the %up mode)", aw, ah, w, h, kDisplayH[m]);
-        } else if (settings().aspect_w > 0 && (int64_t)aw * 9 < (int64_t)ah * 16) {
+        if (aw <= 0 || ah <= 0) aw = sw, ah = sh;
+        if (aw > 0 && ah > 0 && (int64_t)aw * 9 > (int64_t)ah * 16 + ah / 8)
+            HLOG("gfx", "aspect ratio %d:%d: virtual display %ux%u (buffers of the %up mode)", aw, ah, r.w, r.h, kDisplayH[r.mode]);
+        else if (settings().aspect_w > 0 && (int64_t)aw * 9 < (int64_t)ah * 16)
             HLOG("gfx", "aspect ratio %d:%d narrower than 16:9: not supported, 16:9 kept", aw, ah);
-        }
         HLOG("gfx", "virtual display: %ux%u at %d Hz", r.w, r.h, settings().refresh_rate);
         return r;
     }();
@@ -158,6 +166,14 @@ std::mutex g_hist_lk;
 FrameRec g_hist[16];
 uint64_t g_hist_n = 0;
 }  // namespace
+
+void display_size_pour(int resolution, int* w, int* h) {
+    static int sw = 0, sh = 0;
+    if (!sw) gfx_screen_size(&sw, &sh);
+    const Ecran e = ecran_pour(resolution, sw, sh);
+    *w = (int)e.w, *h = (int)e.h;
+}
+
 uint64_t vi_vblank_period() { return vblank_period(); }
 void vi_frame_displayed(uint64_t frame, uint64_t queued_tick, uint64_t shown_tick) {
     std::lock_guard<std::mutex> lk(g_hist_lk);

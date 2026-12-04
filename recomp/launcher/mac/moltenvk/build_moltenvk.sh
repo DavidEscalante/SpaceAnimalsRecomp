@@ -10,6 +10,9 @@
 # celles que le GPU écrit (cibles de rendu, images de stockage, tampons écrits) gardent leur useResource.
 # MVK_RECOMP_USE_HEAP_RESIDENCY=0 : correctif coupé (essais).
 #
+# Le même fichier de correctif ajoute vkCmdEncodeMetalRECOMP : le jeu y encode son propre travail Metal (MetalFX,
+# runtime/os/metalfx.cpp) au bon endroit d'un tampon de commandes Vulkan. Sans lui, MetalFX reste coupé.
+#
 #   build_moltenvk.sh [dossier de travail, défaut ~/.cache/starfox-moltenvk]
 set -euo pipefail
 ICI="$(cd "$(dirname "$0")" && pwd)"

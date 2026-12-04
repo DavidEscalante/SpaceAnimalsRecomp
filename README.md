@@ -223,7 +223,11 @@ defaults:
 ## Known limits
 
 - No launcher window and no automatic updates.
-- No DLSS or FSR.
+- No DLSS or FSR: DLSS needs an NVIDIA card and FSR ships as Windows libraries. In their place, F1 > Graphics >
+  Upscaling (MetalFX) uses Apple's upscaler (off by default; needs the patched MoltenVK). Quality, Balanced and
+  Performance pick the 3D size; with Native/Custom, or with MetalFX off, "3D rendering" takes any value from 50% to
+  100% and shows the resulting resolution. The FPS counter says what MetalFX is doing. Checked on one AMD card with
+  scripted runs of the menus, one briefing and the start of Corneria; split screen and HDR with MetalFX were not tried.
 - Other backgrounds made for 16:9 may remain: the title screen and the Corneria intro are fixed, other intros and
   cinematics were not checked.
 - The ultrawide changes were checked on the title and main menus, Training, Corneria and the Challenge mode maps unlocked

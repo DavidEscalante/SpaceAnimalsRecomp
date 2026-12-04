@@ -258,6 +258,17 @@ fsr_version = auto
 fsr_sharpness = 0
 )";
 
+// macOS : MetalFX (2026-12-04)
+const char* const kCleMetalfx = R"(
+; MetalFX (macOS) à la place de l'anticrénelage du jeu : off, native (suit render_scale : à 100 anticrénelage seul, en
+; dessous MetalFX agrandit), ou quality (rendu 3D à 67 %), balanced (59 %) ou performance (50 %) : render_scale ne sert
+; alors pas. Sous macOS, render_scale accepte tout nombre entier de 50 à 100.
+; MetalFX (macOS) instead of the game's anti-aliasing: off, native (follows render_scale: at 100 anti-aliasing only,
+; below 100 MetalFX enlarges the picture), or quality (3D rendering at 67%), balanced (59%) or performance (50%):
+; render_scale is then not used. On macOS render_scale takes any whole number from 50 to 100.
+metalfx = off
+)";
+
 // Apparu après la 1.0.3 (choix de la carte graphique dans le launcher)
 const char* const kCleGpu = R"(
 ; Carte graphique : auto (la carte dédiée qui a le plus de mémoire vidéo), ou le nom de la carte voulue (choisie dans
@@ -393,10 +404,10 @@ void apply(const std::string& key, const std::string& val, const char* src) {
     } else if (k == "render_scale") {
         const int e = atoi(v.c_str());
         if (e >= 50 && e <= 100) {
-            g_settings.render_scale = std::max(e, 67), g_echelle_donnee = true, g_src[2] = src;
-            if (e < 67) HLOG("cfg", "%s: render_scale = %d: 67 at least (below, the game takes the console's DLSS path)", src, e);
+            g_settings.render_scale = std::max(e, kEchelleMin), g_echelle_donnee = true, g_src[2] = src;
+            if (e < kEchelleMin) HLOG("cfg", "%s: render_scale = %d: %d at least", src, e, kEchelleMin);
         } else {
-            HLOG("cfg", "%s: render_scale = '%s' invalid (67 to 100): ignored", src, v.c_str());
+            HLOG("cfg", "%s: render_scale = '%s' invalid (%d to 100): ignored", src, v.c_str(), kEchelleMin);
         }
     } else if (k == "dlss") {
         const char* const* modes = kModesDlss;
@@ -425,6 +436,14 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         else if (m == "ultra_perf" || m == "ultraperformance") g_settings.fsr = 5;
         else HLOG("cfg", "%s: fsr = '%s' invalid (off, native, quality, balanced, performance, ultra_performance): ignored",
                   src, v.c_str());
+    } else if (k == "metalfx") {
+        const std::string m = lower(v);
+        int i = 0;
+        while (i < 5 && m != kModesMetalfx[i]) i++;
+        if (i < 5) g_settings.metalfx = i;
+        else if (m == "0" || m == "false" || m == "non" || m == "no") g_settings.metalfx = 0;
+        else if (m == "on" || m == "true") g_settings.metalfx = 1;
+        else HLOG("cfg", "%s: metalfx = '%s' invalid (off, native, quality, balanced, performance): ignored", src, v.c_str());
     } else if (k == "fsr_version") {
         const std::string m = lower(v);
         if (m == "auto" || m.empty()) g_settings.fsr_version = 0;
@@ -752,6 +771,7 @@ void load_file(const std::string& path, bool create) {
         if (!vues.count("mouse_steer")) ajout += kClePilotage;
         if (!vues.count("vsync")) ajout += kCleBalayage;
         if (!vues.count("start_screen")) ajout += kCleDemarrage;
+        if (!vues.count("metalfx")) ajout += kCleMetalfx;
 #endif
         if (!vues.count("staging_arena_mb")) ajout += kClePerf;
         if (!vues.count("show_fps")) ajout += kCleMenu;
@@ -895,6 +915,7 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_FSR")) apply("fsr", e, "RECOMP_FSR");
     if (const char* e = getenv("RECOMP_FSR_VERSION")) apply("fsr_version", e, "RECOMP_FSR_VERSION");
     if (const char* e = getenv("RECOMP_FSR_SHARPNESS")) apply("fsr_sharpness", e, "RECOMP_FSR_SHARPNESS");
+    if (const char* e = getenv("RECOMP_METALFX")) apply("metalfx", e, "RECOMP_METALFX");
     if (const char* e = getenv("RECOMP_GPU")) apply("gpu", e, "RECOMP_GPU");
     if (const char* e = getenv("RECOMP_MOUSE_KEYBOARD")) apply("mouse_keyboard", e, "RECOMP_MOUSE_KEYBOARD");
     if (const char* e = getenv("RECOMP_MOUSE_STEER")) apply("mouse_steer", e, "RECOMP_MOUSE_STEER");
@@ -960,6 +981,7 @@ void settings_init(int argc, char** argv) {
         HLOG("cfg", "AMD FSR requested: %s, version %s, sharpening %d %%", modes[s.fsr],
              s.fsr_version == 3 ? "FSR 3.1" : s.fsr_version == 4 ? "FSR 4" : "automatic", s.fsr_sharpness);
     }
+    if (s.metalfx) HLOG("cfg", "MetalFX requested: %s", kModesMetalfx[s.metalfx]);
     if (s.gpu != "auto") HLOG("cfg", "graphics card requested: '%s'", s.gpu.c_str());
     if (s.mouse_keyboard) {
         auto nom = [](int8_t b) { return b < 0 ? "none" : kNomsActions[b]; };

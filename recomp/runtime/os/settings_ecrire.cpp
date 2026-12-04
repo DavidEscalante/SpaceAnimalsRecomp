@@ -45,6 +45,7 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
         {"fsr", kModesFsr[std::clamp(s.fsr, 0, 5)]},
         {"fsr_version", s.fsr_version == 4 ? "fsr4" : s.fsr_version == 3 ? "fsr3" : "auto"},
         {"fsr_sharpness", std::to_string(s.fsr_sharpness)},
+        {"metalfx", kModesMetalfx[std::clamp(s.metalfx, 0, 4)]},
         {"gpu", s.gpu.empty() ? "auto" : s.gpu},
         {"window_mode", s.borderless ? "borderless" : "windowed"},
         {"language", s.language.empty() ? "auto" : s.language},

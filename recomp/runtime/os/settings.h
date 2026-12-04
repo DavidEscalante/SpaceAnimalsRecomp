@@ -19,6 +19,14 @@
 
 namespace hos {
 
+// Plus petite échelle du rendu 3D (render_scale), en %. macOS : 50 (les chemins DLSS et NDSR de la console sont coupés
+// par les variables du moteur, svc_fs.cpp ; 50 % = 2 fois, la limite de MetalFX). Ailleurs : 67.
+#ifdef __APPLE__
+constexpr int kEchelleMin = 50;
+#else
+constexpr int kEchelleMin = 67;
+#endif
+
 struct Settings {
     int refresh_rate = 60;           // Hz de l'écran virtuel : 60, 90 ou 120 (30 à 240 acceptés)
     int resolution = 0;              // 0 = auto (d'après l'écran de l'hôte), sinon 720 / 1080 / 1440 / 2160
@@ -64,6 +72,9 @@ struct Settings {
     int fsr = 0;
     int fsr_version = 0;
     int fsr_sharpness = 0;   // netteté ajoutée par le FSR (passe RCAS), en % : 0 aucune (par défaut) à 100
+    // MetalFX de macOS à la place de l'anticrénelage temporel du jeu (metalfx.cpp) : 0 non, 1 natif, 2 qualité (67 %),
+    // 3 équilibré (59 %), 4 performances (50 %). De 2 à 4, l'échelle du rendu 3D suit le mode au lieu de render_scale.
+    int metalfx = 0;
     // Carte graphique (clé gpu, écrite par la page Graphismes du launcher ; RECOMP_GPU pour les essais) : « auto », ou
     // un texte contenu dans le nom de la carte voulue (le launcher écrit le nom complet). Choix dans vk_render.cpp
     // (choisir_carte) : la première carte dont le nom le contient ; sinon la carte dédiée qui a le plus de mémoire vidéo.
@@ -228,6 +239,7 @@ inline const char* const kReponsesStick[5] = {"original", "precise", "linear", "
 // valeurs des clés dlss et fsr, dans l'ordre de Settings::dlss et Settings::fsr
 inline const char* const kModesDlss[6] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
 inline const char* const kModesFsr[6] = {"off", "native", "quality", "balanced", "performance", "ultra_performance"};
+inline const char* const kModesMetalfx[5] = {"off", "native", "quality", "balanced", "performance"};
 
 const Settings& settings();
 void settings_init(int argc, char** argv);   // à appeler tôt dans main(), après l'ouverture du journal

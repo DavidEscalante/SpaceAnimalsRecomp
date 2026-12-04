@@ -13,6 +13,7 @@
 #include "menu.h"
 
 #include "audio_out.h"
+#include "gfx.h"
 #include "menu_controls.h"
 #include "stick_response.h"
 #include "menu_ui.h"
@@ -31,6 +32,9 @@
 #include <vector>
 
 namespace hos {
+namespace mfx {
+bool en_service(uint32_t* rw, uint32_t* rh, uint32_t* ow, uint32_t* oh);   // metalfx.cpp (metalfx.h demande Vulkan)
+}
 namespace menu {
 namespace {
 
@@ -113,12 +117,17 @@ const Texte TEXTES[] = {
     {"centre_1", "Doux", "Gentle"},
     {"centre_2", "Vif", "Quick"},
     {"echelle", "Rendu 3D", "3D rendering"},
-    {"echelle_natif", "100 % (natif)", "100% (native)"},
     {"echelle_aide",
-     "Échelle du rendu 3D. Sous 100 % (expérimental), la 3D est rendue plus petite puis agrandie : plus rapide, moins net. "
-     "Sans effet quand le DLSS ou le FSR agrandit l'image.",
-     "Scale of the 3D rendering. Below 100% (experimental), 3D is rendered smaller then enlarged: faster, less sharp. "
-     "No effect when DLSS or FSR enlarges the picture."},
+     "Taille à laquelle la 3D est dessinée, avant d'être agrandie à celle de l'écran. Plus bas : plus rapide, moins net. "
+     "Gauche et droite : de 1 % en 1 %. Avec MetalFX en Perso, c'est MetalFX qui agrandit.",
+     "Size the 3D is drawn at, before being enlarged to your screen. Lower: faster, softer. Left and right: in steps of "
+     "1%. With MetalFX on Custom, MetalFX does the enlarging."},
+    {"par_metalfx", "Réglé par MetalFX", "Set by MetalFX"},
+    {"echelle_imposee_aide",
+     "En Qualité, Équilibré et Performances, MetalFX choisit cette taille. Pour la choisir vous-même, mettez la mise à "
+     "l'échelle (MetalFX) sur Non, Natif ou Perso.",
+     "On Quality, Balanced and Performance, MetalFX picks this size. To choose your own, set Upscaling (MetalFX) to Off, "
+     "Native or Custom."},
     {"dlss", "DLSS (NVIDIA)", "DLSS (NVIDIA)"},
 #ifdef _WIN32
     {"dlss_aide",
@@ -159,6 +168,14 @@ const Texte TEXTES[] = {
     {"nettete", "Netteté du FSR", "FSR sharpening"},
     {"nettete_aide", "Netteté ajoutée par le FSR. Vaut tout de suite ; sans effet quand le FSR ne sert pas.",
      "Sharpening added by FSR. Applies at once; no effect when FSR is not in use."},
+    {"metalfx", "Mise à l'échelle (MetalFX)", "Upscaling (MetalFX)"},
+    {"metalfx_aide",
+     "Le MetalFX d'Apple remplace l'anticrénelage du jeu. Natif ou Perso : suit « Rendu 3D ». De Qualité à "
+     "Performances : taille choisie pour vous. Sous 100 % : plus rapide, parfois moins net ou avec des traînées.",
+     "Apple's MetalFX replaces the game's anti-aliasing. Native or Custom: follows 3D rendering. Quality to "
+     "Performance: size picked for you. Below 100%: faster, sometimes softer or with trails."},
+    {"metalfx_natif", "Natif (100 %)", "Native (100%)"},
+    {"metalfx_perso", "Perso", "Custom"},
     {"aucune", "Aucune", "Off"},
     {"carte", "Carte graphique", "Graphics card"},
     {"carte_auto", "Automatique", "Automatic"},
@@ -432,9 +449,10 @@ struct Choix {
     int plein_ecran = 1;   // 0 fenêtré, 1 plein écran sans bordure
     int resolution = 0;    // 0 auto, puis kResolutions
     int hz = 0;            // kCadences
-    int echelle = 0;       // kEchelles
+    int echelle = 100;     // rendu 3D, en % (Settings::render_scale)
     int dlss = 0;          // Settings::dlss
     int dlss_modele = 0;   // 0 DLSS 4, 1 DLSS 4.5
+    int metalfx = 0;       // Settings::metalfx (macOS)
     int fsr = 0;           // Settings::fsr
     int fsr_version = 0;   // 0 auto, 1 FSR 3.1, 2 FSR 4
     int nettete = 0;       // 0 à 100
@@ -463,7 +481,6 @@ struct Choix {
     int appui_g = 24, appui_d = 24;            // Settings::trigger_point
 };
 constexpr int kResolutions[] = {0, 720, 1080, 1440, 2160};
-constexpr int kEchelles[] = {100, 85, 75, 67};
 Choix g_c, g_depart;
 std::vector<std::string> g_cartes;
 
@@ -487,9 +504,10 @@ Choix choix_de(const Settings& s) {
     c.vsync = s.scanline_sync;
     c.demarrage = s.start_screen;
     c.position = s.scanline_position;
-    c.echelle = plus_proche(kEchelles, s.render_scale);
+    c.echelle = std::clamp(s.render_scale, kEchelleMin, 100);
     c.dlss = std::clamp(s.dlss, 0, 5);
     c.dlss_modele = s.dlss_modele == 2;
+    c.metalfx = std::clamp(s.metalfx, 0, 4);
     c.fsr = std::clamp(s.fsr, 0, 5);
     c.fsr_version = s.fsr_version == 3 ? 1 : s.fsr_version == 4 ? 2 : 0;
     c.nettete = std::clamp(s.fsr_sharpness, 0, 100);
@@ -523,9 +541,10 @@ void vers(const Choix& c, Settings& s) {
     s.scanline_sync = c.vsync != 0;
     s.start_screen = c.demarrage != 0;
     s.scanline_position = c.position;
-    s.render_scale = kEchelles[c.echelle];
+    s.render_scale = c.echelle;
     s.dlss = c.dlss;
     s.dlss_modele = c.dlss_modele ? 2 : 1;
+    s.metalfx = c.metalfx;
     s.fsr = c.fsr;
     s.fsr_version = c.fsr_version == 1 ? 3 : c.fsr_version == 2 ? 4 : 0;
     s.fsr_sharpness = c.nettete;
@@ -560,12 +579,26 @@ std::string tx_res(int v) {
 std::string tx_hz(int v) { return std::to_string(v); }
 std::string tx_vsync(int v) { return T(v ? "vsync_balayage" : "non"); }
 std::string tx_position(int v) { return std::to_string(v); }
-std::string tx_echelle(int v) { return v ? pourcent(kEchelles[v]) : T("echelle_natif"); }
+// taille de la 3D à cette échelle (1 = 100 %) avec la résolution choisie dans le menu, arrondie comme le moteur
+std::string taille_3d(double echelle) {
+    int w = 0, h = 0;
+    display_size_pour(kResolutions[g_c.resolution], &w, &h);
+    const double e = std::lround(echelle * 10000.0) / 10000.0;   // la variable du moteur a 4 décimales (svc_fs.cpp)
+    char t[32];
+    snprintf(t, sizeof t, "%ld×%ld", std::lround(w * e), std::lround(h * e));
+    return t;
+}
+std::string tx_echelle(int v) { return pourcent(v) + " · " + taille_3d(v / 100.0); }
 std::string tx_dlss(int v) {
     static const char* const t[] = {"non", "dlss_dlaa", "q_qualite", "dlss_equilibre", "q_perf", "q_ultra"};
     return T(t[std::clamp(v, 0, 5)]);
 }
 std::string tx_dlss_modele(int v) { return T(v ? "dlss_45" : "dlss_4"); }
+std::string tx_metalfx(int v) {
+    if (v == 1 && g_c.echelle < 100) return std::string(T("metalfx_perso")) + " (" + pourcent(g_c.echelle) + ")";
+    static const char* const t[] = {"non", "metalfx_natif", "q_qualite", "fsr_equilibre", "q_perf"};
+    return T(t[std::clamp(v, 0, 4)]);
+}
 std::string tx_fsr(int v) {
     static const char* const t[] = {"non", "fsr_natif", "q_qualite", "fsr_equilibre", "q_perf", "q_ultra"};
     return T(t[std::clamp(v, 0, 5)]);
@@ -685,15 +718,23 @@ void lignes_init() {
 #ifdef __APPLE__
     choix(V_GRAPHISMES, "hdr", &Choix::hdr, 2, tx_hdr, true, "hdr");
 #endif
-    choix(V_GRAPHISMES, "echelle", &Choix::echelle, 3, tx_echelle, true, "render_scale");
+#ifdef __APPLE__   // ni DLSS (NVIDIA) ni FSR (bibliothèques de Windows) : MetalFX, au-dessus du rendu 3D qu'il peut imposer
+    choix(V_GRAPHISMES, "metalfx", &Choix::metalfx, 4, tx_metalfx, true, "metalfx");
+#endif
+    g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "echelle", &Choix::echelle, kEchelleMin, 100, 1, tx_echelle, true,
+                        "render_scale"});
+#ifndef __APPLE__
     choix(V_GRAPHISMES, "dlss", &Choix::dlss, 5, tx_dlss, true, "dlss");
     choix(V_GRAPHISMES, "dlss_modele", &Choix::dlss_modele, 1, tx_dlss_modele, true, "dlss_model");
+#endif
 #ifndef _WIN32   // brouillard volumétrique : réglage de la page Graphismes du launcher sous Linux (Steam Deck)
     choix(V_GRAPHISMES, "brouillard", &Choix::brouillard, 1, tx_oui_non, true, "volumetric_fog");
 #endif
+#ifndef __APPLE__
     choix(V_GRAPHISMES, "fsr", &Choix::fsr, 5, tx_fsr, true, "fsr");
     choix(V_GRAPHISMES, "fsr_version", &Choix::fsr_version, 2, tx_fsr_version, true, "fsr_version");
     curseur(V_GRAPHISMES, "nettete", &Choix::nettete, 10, tx_nettete, "fsr_sharpness", ap_nettete);
+#endif
     choix(V_GRAPHISMES, "carte", &Choix::carte, (int)g_cartes.size(), tx_carte, true, "gpu");
     // sticks : le choix du stick, puis ses trois réglages (ceux de l'autre ne sont pas montrés)
     {
@@ -888,13 +929,22 @@ void fermer() {
 bool bloquee(const Ligne& l) {
     return l.section == SEC_STICKS && l.genre == G_CURSEUR && !(l.cote ? g_c.courbe_d : g_c.courbe_g);
 }
+// rendu 3D choisi par MetalFX (Qualité à Performances) : la ligne se montre éteinte
+bool echelle_imposee(const Ligne& l) {
+#ifdef __APPLE__
+    return l.v == &Choix::echelle && g_c.metalfx >= 2;
+#else
+    (void)l;
+    return false;
+#endif
+}
 void changer(const Ligne& l, int v) {
     if (l.point >= 0) {   // courbe croissante : un point reste entre ses voisins
         const int bas = l.point ? g_c.*points_de(l.cote, l.point - 1) : 0;
         const int haut = l.point < 2 ? g_c.*points_de(l.cote, l.point + 1) : 100;
         v = std::clamp(v, bas, haut);
     }
-    if (!l.v || g_c.*l.v == v || bloquee(l)) return;
+    if (!l.v || g_c.*l.v == v || bloquee(l) || echelle_imposee(l)) return;
     g_c.*l.v = v;
     if (l.applique) l.applique(v);
     if (l.cle) g_cles.insert(l.cle);
@@ -1408,6 +1458,7 @@ struct Vu {   // une ligne telle qu'elle se montre
     bool attend = false;    // attend une touche ou un bouton
     bool alerte = false;    // valeur en ambre (« Confirmer ? »)
     bool eteinte = false;   // montrée, mais pas réglable pour le moment
+    bool large = false;     // curseur à la valeur longue (rendu 3D : pourcentage et taille)
 };
 Vu voir(int vue, int i) {
     Vu v;
@@ -1431,6 +1482,7 @@ Vu voir(int vue, int i) {
     const std::vector<int> lv = lignes_de(vue);
     const Ligne& l = g_lignes[lv[i]];
     v.genre = l.genre;
+    v.large = l.v == &Choix::echelle;
     v.nom = T(l.nom);
     v.aide = T((std::string(l.nom) + "_aide").c_str());
     if (l.v) {
@@ -1449,6 +1501,16 @@ Vu voir(int vue, int i) {
         v.genre = G_CHOIX;
         v.valeur = pourcent(l.v == &Choix::zone_g ? 24 : l.v == &Choix::zone_d ? 27 : 100) + "  " + T("fixe");
         v.aide = T("zones_fixes");
+    }
+    if (echelle_imposee(l)) {
+        static const double echelles[] = {0, 0, 1.0 / 1.5, 1.0 / 1.7, 0.5};   // comme metalfx.cpp
+        const double e = echelles[std::clamp(g_c.metalfx, 2, 4)];
+        v.eteinte = true;
+        v.genre = G_CHOIX;
+        v.valeur = std::string(T("par_metalfx")) + " (" + pourcent((int)std::lround(e * 100)) + " · " + taille_3d(e) + ")";
+        v.aide = T("echelle_imposee_aide");
+        v.relance = false;
+        v.demande = nullptr;
     }
     // cadence réelle avec la synchronisation par balayage
     if ((l.v == &Choix::vsync || l.v == &Choix::hz) && g_c.vsync && scanline::refresh_hz() > 0) {
@@ -1635,7 +1697,10 @@ void dessiner_menu(ui::Ctx& c) {
         const float xr = xb - bord;
         const ImU32 col = v.eteinte ? kEteint : v.alerte || v.attend ? kAmbre : choisi ? kVert : kVertPale;
         if (v.genre == G_CURSEUR) {
-            const float fl = 16 * s, nombre = 64 * s, piste = 190 * s, x1 = xr - fl - nombre, x0 = x1 - piste, ep = 3 * s;
+            const float fl = 16 * s, piste = 190 * s, ep = 3 * s;
+            // place de la valeur : fixe, pour que la piste ne bouge pas pendant qu'on la tire
+            const float nombre = v.large ? std::max(64 * s, taille_de(c.f.gras, px, "100% · 8888×8888").x + 16 * s) : 64 * s;
+            const float x1 = xr - fl - nombre, x0 = x1 - piste;
             c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x1, ym + ep), alpha(kVertFonce, 0.45f), ep);
             c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x0 + piste * v.part, ym + ep), choisi ? kVert : kVertFonce, ep);
             c.d->AddCircleFilled(ImVec2(x0 + piste * v.part, ym), 7 * s, choisi ? kBlanc : kVertPale);
@@ -1808,7 +1873,7 @@ void dessiner_menu(ui::Ctx& c) {
         } else {
             if (g_pad_dernier && g_vue == V_CONTROLES && !partage.empty()) v.push_back({kTouche_, T("i_essayer"), partage.c_str()});
             v.push_back({kHautBas, T("i_choisir")});
-            if (choisie.genre == G_CHOIX || choisie.genre == G_CURSEUR) v.push_back({kGaucheDroite, T("i_changer")});
+            if ((choisie.genre == G_CHOIX || choisie.genre == G_CURSEUR) && !choisie.eteinte) v.push_back({kGaucheDroite, T("i_changer")});
             if (choisie.genre >= G_PAGE || g_vue == V_CLAVIER) v.push_back({kValider, T("i_valider"), entree});
             if (!page) v.push_back({kOnglets, T("i_onglet")});
             v.push_back({kRetour, T(page || dans ? "i_retour" : "i_fermer"), echap});
@@ -1847,13 +1912,21 @@ void dessiner_compteur(ui::Ctx& c) {
     const float m = 12 * s, pad_x = 9 * s, hh = px + 10 * s;
     // en haut à droite ; HUD aux bords (hud_edges, écran large) : le compteur de mission y est, donc en bas à gauche,
     // au-dessus du rappel de la touche du menu quand il est affiché
-    ImVec2 b(c.w - m, m + hh), a(b.x - tt.x - 2 * pad_x, m);
+    // seconde ligne, plus petite, quand MetalFX travaille : part de la taille de sortie et taille rendue
+    char u[64] = "";
+    uint32_t rw = 0, rh = 0, ow = 0, oh = 0;
+    if (mfx::en_service(&rw, &rh, &ow, &oh) && ow)
+        snprintf(u, sizeof u, "MetalFX %s · %u×%u", pourcent((int)std::lround(rw * 100.0 / ow)).c_str(), rw, rh);
+    const float px2 = 12 * s, h2 = u[0] ? px2 + 7 * s : 0;
+    const float larg = std::max(tt.x, u[0] ? taille_de(c.f.texte, px2, u).x : 0.0f) + 2 * pad_x;
+    ImVec2 b(c.w - m, m + hh + h2), a(b.x - larg, m);
     if (settings().hud_edges && c.w * 9 > c.h * 16 * 1.05f) {
         const float bas = c.h - m - (rappel_visible() ? 44 * s : 0);
-        a = ImVec2(m, bas - hh), b = ImVec2(m + tt.x + 2 * pad_x, bas);
+        a = ImVec2(m, bas - hh - h2), b = ImVec2(m + larg, bas);
     }
     c.d->AddRectFilled(a, b, rvb(0x030604, 190), 4 * s);
-    texte_milieu(c, c.f.gras, px, a.x + pad_x, (a.y + b.y) * 0.5f, kVert, t);
+    texte_milieu(c, c.f.gras, px, a.x + pad_x, a.y + hh * 0.5f, kVert, t);
+    if (u[0]) texte_milieu(c, c.f.texte, px2, a.x + pad_x, a.y + hh + h2 * 0.5f - 2 * s, kVertPale, u);
 }
 
 void dessiner_rappel(ui::Ctx& c) {
