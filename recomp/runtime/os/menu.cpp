@@ -819,6 +819,8 @@ std::atomic<int> g_dem_reponse{0};
 int g_dem_sel = 0;
 uint32_t g_dem_avant = 0;
 float g_souris_x = -1, g_souris_y = -1;
+std::atomic<bool> g_tenu{false};   // bouton gauche enfoncé (clic et relache)
+int g_tire = -1, g_tire_vue = -1;  // curseur tiré à la souris : sa ligne et sa page ; -1 aucun
 float g_h = 720;   // hauteur de la fenêtre au dernier dessin
 
 // places des éléments au dernier dessin, pour la souris
@@ -1204,6 +1206,19 @@ const Zone* zone_sous(float x, float y, int genre_min) {
         if (it->genre >= genre_min && x >= it->a.x && x < it->b.x && y >= it->a.y && y < it->b.y) return &*it;
     return nullptr;
 }
+// le curseur de la ligne i prend la valeur sous x ; au-delà d'un bout, ce bout
+void curseur_vers(int i, float x) {
+    for (const Zone& z : g_zones) {
+        if (z.genre != Z_CURSEUR || z.i != i) continue;
+        const std::vector<int> lv = lignes_de(g_vue);
+        if (i >= (int)lv.size()) return;
+        const Ligne& l = g_lignes[lv[i]];
+        const float jeu = 8 * ui::unite(g_h, settings().menu_size);   // la zone déborde la piste de 8 points de chaque côté
+        const float k = std::clamp((x - z.a.x - jeu) / std::max(1.0f, z.b.x - z.a.x - 2 * jeu), 0.0f, 1.0f);
+        changer(l, std::clamp((int)std::lround(k * (l.hi - l.lo) / l.pas) * l.pas + l.lo, l.lo, l.hi));
+        return;
+    }
+}
 void clic_menu(int bouton) {
     g_pad_dernier = false;
     if (g_essai) {   // un clic sort de l'essai
@@ -1271,15 +1286,10 @@ void clic_menu(int bouton) {
     switch (z->genre) {
     case Z_GAUCHE: agir(A_GAUCHE); break;
     case Z_DROITE: agir(A_DROITE); break;
-    case Z_CURSEUR: {
-        const std::vector<int> lv = lignes_de(g_vue);
-        if (z->i >= (int)lv.size()) break;
-        const Ligne& l = g_lignes[lv[z->i]];
-        const float jeu = 8 * ui::unite(g_h, settings().menu_size);   // la zone déborde la piste de 8 points de chaque côté
-        const float k = std::clamp((x - z->a.x - jeu) / std::max(1.0f, z->b.x - z->a.x - 2 * jeu), 0.0f, 1.0f);
-        changer(l, std::clamp((int)std::lround(k * (l.hi - l.lo) / l.pas) * l.pas + l.lo, l.lo, l.hi));
+    case Z_CURSEUR:   // la valeur sous le clic, puis elle suit la souris tant que le bouton est tenu
+        g_tire = z->i, g_tire_vue = g_vue;
+        curseur_vers(z->i, x);
         break;
-    }
     default: {   // la ligne elle-même : une page s'ouvre, une action se fait ; page du clavier, elle est seulement choisie
         bool valide = g_vue == V_CLAVIER && z->i >= nb_touches();   // (la touche se change en cliquant dessus)
         if (g_vue != V_CLAVIER) {
@@ -1815,7 +1825,7 @@ void dessiner_menu(ui::Ctx& c) {
     if (hote::souris(&mx, &my) && (std::fabs(mx - g_souris_x) > 1 || std::fabs(my - g_souris_y) > 1)) {
         const bool premier = g_souris_x < 0;
         g_souris_x = mx, g_souris_y = my;
-        if (!premier && !g_attente && !g_essai) {
+        if (!premier && !g_attente && !g_essai && g_tire < 0) {   // pendant qu'un curseur est tiré, la ligne ne change pas
             for (const Zone& z : g_zones)
                 if ((z.genre == Z_LIGNE || z.genre == Z_CASE) && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y &&
                     (sel != z.i || (g_vue == V_CONTROLES && !g_dans))) {
@@ -1891,8 +1901,10 @@ void molette(int crans) {
     e.n = crans;
     g_evs.push_back(e);
 }
+void relache() { g_tenu = false; }
 void clic(int bouton) {
     if (!g_ouvert.load() && !g_demarrage.load()) return;
+    if (bouton == 0) g_tenu = true;
     std::lock_guard<std::mutex> lk(g_ev_mx);
     Ev e{Ev::CLIC};
     e.n = bouton;
@@ -2062,6 +2074,11 @@ bool a_dessiner() {
         else ouvrir();
     } else if (g_ouvert) {
         manette_menu();
+    }
+    if (g_tire >= 0) {   // curseur tiré : lâché avec le bouton, ou quand la page change
+        float x, y;
+        if (!g_ouvert || g_vue != g_tire_vue || !g_tenu) g_tire = -1;
+        else if (hote::souris(&x, &y)) curseur_vers(g_tire, x);
     }
     return g_ouvert || settings().show_fps || rappel_visible();
 }

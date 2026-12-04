@@ -145,6 +145,9 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN:
         menu::clic(0);
         break;
+    case WM_LBUTTONUP:
+        menu::relache();
+        break;
     case WM_RBUTTONDOWN:
         menu::clic(1);
         break;
@@ -713,7 +716,7 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
                 fflush(nullptr);
                 _exit(0);
             case SDL_EVENT_WINDOW_FOCUS_GAINED: g_focus = true; break;
-            case SDL_EVENT_WINDOW_FOCUS_LOST: g_focus = false; break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST: g_focus = false, menu::relache(); break;
             case SDL_EVENT_KEY_DOWN:   // Alt+Entrée, F11 : plein écran sans bordure ↔ fenêtré
                 if (e.key.scancode == SDL_SCANCODE_F11 ||
                     ((e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER) &&
@@ -736,11 +739,15 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
                 if (e.button.button == SDL_BUTTON_LEFT) menu::clic(0);
                 else if (e.button.button == SDL_BUTTON_RIGHT) menu::clic(1);
                 break;
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (e.button.button == SDL_BUTTON_LEFT) menu::relache();
+                break;
             case SDL_EVENT_MOUSE_MOTION: {   // en points : passés en pixels de la fenêtre, ceux du menu
                 const float d = w ? SDL_GetWindowPixelDensity(w) : 1.0f;
                 g_souris_x = e.motion.x * (d > 0 ? d : 1.0f);
                 g_souris_y = e.motion.y * (d > 0 ? d : 1.0f);
                 g_souris_dedans = true;
+                if (!(e.motion.state & SDL_BUTTON_LMASK)) menu::relache();   // relâché sans que l'événement arrive
                 break;
             }
             case SDL_EVENT_WINDOW_MOUSE_ENTER: g_souris_dedans = true; break;
