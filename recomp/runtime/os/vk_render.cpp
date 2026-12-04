@@ -77,11 +77,13 @@ inline void* GetProcAddress(HMODULE m, const char* nom) { return dlsym(m, nom); 
 #include "vk_render.h"
 #include "record.h"
 #include "settings.h"
+#include "scanline.h"
 #include "dlss.h"
 #include "fsr.h"
 #include "dlss_spirv.h"
 #include "menu.h"
 #include "menu_vk.h"
+#include "prompt_icons.h"
 
 // runtime.cpp : pause du compteur du jeu pendant un long blocage du pilote. Pas déclarées dans cpu.h : cet en-tête
 // entre dans l'empreinte de chaque objet du jeu recompilé (build.py, GEN_HEADERS) ; y toucher ferait recompiler tout
@@ -196,6 +198,9 @@ struct Image {
     bool packaged = false;
     // contenu envoyé (textures packagées) : empreinte et taille de la mémoire source au dernier envoi
     uint64_t content_hash = 0, src_bytes = 0;
+    // icône d'une invite du jeu (prompt_icons) : ce qu'elle montrait au dernier envoi (prompt_icons::etat)
+    bool icone = false;
+    uint32_t icone_etat = 0;
     // source rendue à Windows après l'envoi (tex_release) : pages [rel_d, rel_f), numéro du rendu, empreinte des
     // octets de la source hors de ces pages ; rel_n : nombre de rendus de cette image
     uint64_t rel_d = 0, rel_f = 0, rel_id = 0, edge_hash = 0;
@@ -3980,6 +3985,12 @@ void flush_recheck(Image& im) {
     if (im.chk_frame == g.cur_frame) return;
     im.chk_frame = g.cur_frame;
     if (!im.packaged || !im.initialized || !im.src_bytes || !im.addr) return;
+    // icône d'une invite dont la manette, les boutons ou le réglage ont changé : renvoyée à cet usage
+    if (im.icone && im.icone_etat != prompt_icons::etat() && mem_valid(im.addr, im.src_bytes)) {
+        im.initialized = false;
+        g_lie_evt++;
+        return;
+    }
     static const bool off = getenv("RECOMP_NO_FLUSH_CHECK") != nullptr;
     if (off) return;
     int cause = flush_last(im.addr, im.addr + im.src_bytes) > im.chk_serial ? 1 : 0;
@@ -4208,6 +4219,20 @@ bool upload_packaged(Image& im) {
     }
     }
     pas(2);
+    // icône d'une invite : remplacée dans le tampon de transit avant la copie vers l'image (la source du jeu et son
+    // empreinte restent celles d'origine)
+    if (im.nvnfmt == 78 && im.layers == 1 && !desw_ancien && prompt_icons::est_icone(hash_source, im.w, im.h)) {
+        std::vector<uint64_t> decalages;
+        for (const Lv& v : lv) decalages.push_back(v.doff);
+        im.icone = true;
+        im.icone_etat = prompt_icons::etat();
+        if (im.icone_etat) {
+            _mm_sfence();
+            prompt_icons::dessiner(hash_source, im.w, im.h, im.levels, p, decalages.data());
+        }
+    } else {
+        im.icone = false;
+    }
     { const int pq_ = prof_begin(); vkCmdCopyBufferToImage(g.cb, st.b, im.img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)regions.size(), regions.data()); prof_end(pq_, "texture upload " + std::to_string(im.w) + "x" + std::to_string(im.h) + "x" + std::to_string(im.layers) + " levels " + std::to_string(im.levels), "copy"); }
     barrier_all();
     g.staging.push_back(st);
@@ -6092,6 +6117,9 @@ struct FinChargement {
 };
 #endif
 
+bool g_demarrage_seul = false;   // écran de démarrage : le processus sera remplacé avant le jeu
+void start_screen_only() { g_demarrage_seul = true; }
+
 void ensure_init() {
     if (g.ok || g.failed) return;
     if (getenv("RECOMP_NO_VULKAN")) {
@@ -6106,6 +6134,7 @@ void ensure_init() {
         HLOG("vk", "Vulkan initialization failed: GDI presentation");
         return;
     }
+    if (g_demarrage_seul) return;   // le menu seul : ni cache de pipelines ni shaders
 #ifdef __APPLE__
     FinChargement fin_chargement;
 #endif
@@ -6694,15 +6723,26 @@ float decalage_hud(const nvn::GfxState& s, const DrawCall& d, const std::string&
     if ((std::fabs(u0) < 0.002f && std::fabs(v0) < 0.002f && u1 > 0.2f && u1 < 0.27f && v1 > 0.15f && v1 < 0.25f) ||
         (pres(u0, 0.020f) && pres(u1, 0.187f) && pres(v0, 0.028f) && pres(v1, 0.044f)))
         vol = true;
+    // barre « Back / Select » d'un dialogue ouvert pendant le vol, déjà au coin de l'écran : l'icône de gauche tombait
+    // dans la règle du radar et partait hors champ. Elle et ce qui suit à sa hauteur restent en place.
+    static uint64_t image_barre = ~0ull;
+    static float haut_barre = 0;
+    if (d.count == 30 && r[1] > largeur - 6 && r[3] > hauteur - 6 && r[2] > hauteur * 0.9f) image_barre = image, haut_barre = r[2];
+    if (image_barre == image && r[2] > haut_barre - 8) return 0;
+    // menu ouvert (barre vue à cette image ou à la précédente) : pause en vol, composée sur toute la largeur. Les règles
+    // des côtés lui prenaient ses numéros « 01 » à gauche et le filet droit du cadre des objectifs.
+    const bool menu = image - image_barre <= 1;
     if (!vol_avant) return 0;
     const bool haut = v1 <= 0.25f;
     if (haut && u0 > -0.01f && u1 <= 0.45f) return -marge / largeur;
-    if (haut && u0 >= 0.55f && u0 < 1.0f) return marge / largeur;
+    // à droite, les cadres d'aide de plusieurs lignes descendent sous le quart de l'écran : leur fond noir restait au 16:9
+    // pendant que le texte et les filets partaient au bord
+    if (v0 <= 0.20f && v1 <= 0.40f && u0 >= 0.55f && u0 < 1.0f) return marge / largeur;
     // les côtés, à mi-hauteur : appels à l'aide (« HELP! ») à gauche et à droite ; radar en bas à droite
-    if (u0 > -0.01f && u1 <= 0.20f && v1 - v0 < 0.5f) return -marge / largeur;
+    if (!menu && u0 > -0.01f && u1 <= 0.20f && v1 - v0 < 0.5f) return -marge / largeur;
     // jauge de la cible (boss) et son fond, hauts, à gauche ; le fond dépasse un peu la zone 16:9
     if (u0 > -0.13f && u1 <= 0.20f && v0 >= 0.15f && v1 <= 0.85f && v1 - v0 >= 0.5f) return -marge / largeur;
-    if (u0 >= 0.80f && u0 < 1.0f && (v0 >= 0.65f || v1 - v0 < 0.5f)) return marge / largeur;
+    if (u0 >= 0.80f && u0 < 1.0f && (v0 >= 0.65f || (!menu && v1 - v0 < 0.5f))) return marge / largeur;
     return 0;
 }
 
@@ -6728,6 +6768,81 @@ float centrage_16_9(const nvn::GfxState& s, const DrawCall& d, const std::string
         centrer = true;
     }
     return marge / largeur;
+}
+
+// largeur de la première texture du fragment shader sous 1024 px
+bool petite_texture(const nvn::GfxState& s) {
+    for (int k = 0; k < 64; k++) {
+        const uint64_t h = s.tex[1][k];
+        if (!h) continue;
+        nvn::TexDesc td;
+        nvn::Tex t;
+        bool trouve = false;
+        {
+            std::lock_guard<std::mutex> lk(nvn::g_desc_lk);
+            nvn::g_texpool.with_key(s.texpool, [&](const nvn::TexPool& pool) {
+                auto it = pool.desc.find((uint32_t)(h & 0xfffff));
+                if (it != pool.desc.end()) td = it->second, trouve = true;
+            });
+        }
+        return trouve && nvn::g_tex.find_key(td.tex, &t) && t.b.w < 1024;
+    }
+    return false;
+}
+
+// Décors plats des cinématiques sur un écran plus large que 16:9 : la planète, son fond noir et ses voiles sont des
+// cartes en 3D taillées juste pour un cadre 16:9 (écran titre : bord de la planète visible à gauche ; « CORNERIA » :
+// carré noir sur le ciel du niveau). Leur fenêtre est élargie autour du centre, à l'horizontale seulement, du rapport
+// entre l'image et le 16:9 ; la hauteur et le reste de la scène ne changent pas. Le fond noir a aussi une passe de
+// profondeur au programme commun (sans quoi le ciel reste coupé au 16:9) : reconnue à son maillage et à son objet,
+// ceux d'un décor vu à une image précédente. Relevé le 2026-12-04 en 3440×1440.
+void elargir_decor_plat(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint32_t W, uint32_t H,
+                        VkViewport* vp) {
+    if ((uint64_t)W * 900 <= (uint64_t)H * 1616) return;   // 16:9, ou presque
+    static std::set<std::array<uint64_t, 3>> decors;      // index, sommets, constantes de l'objet
+    // un petit sprite au même programme que la planète (disque du soleil, texture de 512) reste à sa place, sous les éclats
+    const bool decor = label.find("/materials/cin_space_") != std::string::npos &&
+                       !(label.find("cin_space_planet.") != std::string::npos && petite_texture(s));
+    if (!decor && (d.count != 6 || decors.empty() || label.find("shader_graph_default.prepass") == std::string::npos))
+        return;
+    const std::array<uint64_t, 3> objet = {d.index_addr, s.vb[0].addr, s.ubo[0][2].addr};
+    if (decor) {
+        if (decors.size() >= 256) decors.clear();
+        decors.insert(objet);
+    } else if (!decors.count(objet)) {
+        return;
+    }
+    if (std::fabs(vp->x) > 0.5f || std::fabs(vp->width - (float)W) > 0.5f) return;   // l'image entière seulement
+    const float k = (float)W * 9.0f / ((float)H * 16.0f);
+    vp->x -= vp->width * (k - 1) / 2;
+    vp->width *= k;
+}
+
+// Barre « Back / Select » des sous-menus (Campaign, Challenge Mode) : posée au coin bas droit de la zone 16:9 collée à
+// gauche au lieu du coin de l'écran. Reconnue à son fond (30 sommets, finissant à 2560 sur un canevas de 3440) ; lui et
+// les pièces suivantes de l'image qui tiennent dans son rectangle vont au bord droit. Rend le déplacement en fraction de
+// la largeur de l'image. Relevé le 2026-12-04 en 3440×1440.
+float barre_16_9(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint64_t image) {
+    static uint64_t vue = ~0ull;
+    static bool trouvee = false;
+    static float gauche = 0, haut = 0;
+    if (image != vue) vue = image, trouvee = false;
+    if (d.kind != DrawCall::Elements || !s.ubo[0][0].addr || s.ubo[0][0].size < 40) return 0;
+    if (label.find("vui") == std::string::npos && label.find("ui_scanlines") == std::string::npos) return 0;
+    const float* c = (const float*)s.ubo[0][0].addr;
+    if (c[0] != -1.0f || c[1] != 1.0f || !(c[8] > 0) || !(c[9] < 0)) return 0;
+    const float largeur = 2.0f / c[8], hauteur = -2.0f / c[9], zone = hauteur * 16.0f / 9.0f;
+    if (largeur - zone <= 2) return 0;
+    if (!trouvee && (d.count != 30 || label.find("vui.frag") == std::string::npos)) return 0;
+    float r[8];
+    if (!ui_rect(s, d, label, r, true)) return 0;
+    if (!trouvee) {
+        if (std::fabs(r[1] - zone) > 6 || std::fabs(r[3] - hauteur) > 6 || r[2] < hauteur * 0.9f || r[0] < zone / 2) return 0;
+        trouvee = true, gauche = r[0], haut = r[2];
+    } else if (r[0] < gauche - 8 || r[1] > zone + 8 || r[2] < haut - 8) {
+        return 0;
+    }
+    return (largeur - zone) / largeur;
 }
 
 bool user_skip(const std::string& label, const ShaderMod* a, const ShaderMod* b = nullptr) {
@@ -8951,8 +9066,10 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     static const bool sans_dyn = getenv("RECOMP_NO_DYN_CACHE") != nullptr;
     Vk::Dyn& ye = g.dyn;
     if (sans_dyn) ye.vp_ok = ye.sc_ok = ye.st_ok = ye.bl_ok = ye.db_ok = false;
+    elargir_decor_plat(s, d, prog.label, W, H, &vp);
     if (settings().hud_edges) vp.x += decalage_hud(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
-    const float centrage = centrage_16_9(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
+    float centrage = centrage_16_9(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
+    if (centrage == 0) centrage = barre_16_9(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
     vp.x += centrage;
     if (!ye.vp_ok || memcmp(&ye.vp, &vp, sizeof vp)) vkCmdSetViewport(g.cb, 0, 1, &vp), ye.vp = vp, ye.vp_ok = true;
     VkRect2D sc;
@@ -10040,7 +10157,21 @@ void surveillance_blocages() {
     }
 }
 
-bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
+// Synchronisation par balayage : toutes les 10 s, combien d'images ont été montrées en retard.
+static void scanline_bilan(bool en_retard, double marge_ms) {
+    static auto depuis = std::chrono::steady_clock::now();
+    static int images = 0, retards = 0;
+    static double somme = 0, mini = 1e9;
+    images++, retards += en_retard, somme += marge_ms, mini = std::min(mini, marge_ms);
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - depuis).count();
+    if (s < 10) return;
+    HLOG("vk", "scanline sync: screen %.3f Hz, %.1f flips per second, position %d, %d of %d frames shown late; wait before the "
+         "flip %.2f ms on average, %.2f ms at the least", hos::scanline::refresh_hz(), images / s, settings().scanline_position,
+         retards, images, somme / images, mini);
+    depuis = std::chrono::steady_clock::now(), images = retards = 0, somme = 0, mini = 1e9;
+}
+
+bool present(uint64_t texkey, uint64_t frame, const int32_t* crop, uint64_t flip_ns) {
     {
         g_gpu_images++;
         static std::once_flag une;
@@ -10185,6 +10316,7 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
         }
     } else {
         VkClearColorValue c{{0.1f, 0.0f, 0.1f, 1.0f}};
+        if (g_demarrage_seul) c = {{0.012f, 0.022f, 0.016f, 1.0f}};
         vkCmdClearColorImage(g.cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &ib.subresourceRange);
     }
     // Menu en jeu (menu.h, F1), compteur d'images : par-dessus l'image du jeu, à la taille de la fenêtre. L'image
@@ -10244,6 +10376,25 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop) {
             }
         }
         avant = t_pr;
+    }
+    // Synchronisation par balayage (scanline.h) : l'image n'est inversée qu'une fois finie par la carte graphique, au
+    // même point du balayage, `diviseur` balayages au moins après la précédente. L'instant est choisi ici, image finie :
+    // choisi d'avance (flip_ns), jusqu'à une image sur deux le manquait et la cadence devenait irrégulière (2026-12-04).
+    if (have && flip_ns) {
+        wait_serial(serial, "scanline sync");
+        const uint64_t un = hos::scanline::period_ns(), pas = un * hos::scanline::divisor(settings().refresh_rate);
+        const uint64_t ici = hos::scanline::now_ns();
+        static uint64_t dernier = 0;
+        // En retard (scène trop lourde) : montrée tout de suite, avec une ligne de déchirure passagère. Attendre le
+        // point suivant du balayage faisait tomber de 72 à 48 images par seconde (2026-12-04).
+        const bool en_retard = dernier && ici > dernier + pas;
+        const uint64_t t = en_retard ? ici
+                                     : hos::scanline::next_flip_ns(std::max(ici, dernier ? dernier + pas - un / 2 : ici),
+                                                                   settings().scanline_position);
+        scanline_bilan(en_retard, (double)(t - ici) / 1e6);
+        // après un retard, la cadence repart du dernier point du balayage déjà passé
+        dernier = en_retard ? hos::scanline::next_flip_ns(ici, settings().scanline_position) - un : t;
+        hos::scanline::wait_until_ns(t);
     }
     if (have) {
         Phase ph("vkQueuePresentKHR (handing the frame to the display)");

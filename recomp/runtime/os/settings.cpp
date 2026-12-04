@@ -65,6 +65,15 @@ R"(
 ; HDR (experimental). auto: on macOS, when the screen is in HDR at start. true or false to force it.
 hdr = auto
 
+; Invites du jeu : true = les boutons montrés sont ceux de votre manette (PlayStation ou Xbox) ; false = ceux de la Switch.
+; In-game prompts: true = the buttons shown are your controller's (PlayStation or Xbox); false = the Switch's.
+)"
+#ifdef __APPLE__   // actif d'office sous macOS (settings.h)
+"prompt_icons = true\n"
+#else
+"prompt_icons = false\n"
+#endif
+R"(
 ; Rendu interne à la résolution de sortie (true),
 ; ou à 50 % puis agrandi comme sur la console (false).
 native_resolution = true
@@ -171,26 +180,61 @@ const char* const kCleCadence = R"(
 frame_pacing = true
 )";
 
+// macOS : synchronisation par balayage (scanline.h)
+const char* const kCleBalayage = R"(
+; Synchronisation verticale (macOS, expérimental) : off ou scanline. scanline : l'image est inversée à un point fixe
+; du balayage de l'écran pour cacher la déchirure ; la cadence devient celle de l'écran divisée par un nombre
+; entier, sans dépasser refresh_rate. scanline_position : 0 à 99, déplace la ligne de déchirure.
+; Vertical sync (macOS, experimental): off or scanline. scanline: the frame is flipped at a fixed point of the
+; screen's refresh to hide the tear line; the frame rate becomes the screen's refresh divided by a whole number,
+; without exceeding refresh_rate. scanline_position: 0 to 99, moves the tear line.
+vsync = off
+scanline_position = 0
+)";
+
+// macOS : écran de démarrage
+const char* const kCleDemarrage = R"(
+; Écran de démarrage (macOS) : true ou false. true : Jouer, Réglages ou Quitter avant le lancement du jeu.
+; Start screen (macOS): true or false. true: Play, Settings or Quit before the game starts.
+start_screen = true
+)";
+
 // Apparu en 1.2.0 (PR 51 : mode souris du jeu, hle_kbm.cpp)
 const char* const kCleSouris = R"(
 ; Souris et clavier : true ou false. La manette émulée devient une paire de Joy-Con 2 et la souris du PC le Joy-Con 2
 ; droit posé comme une souris : le jeu passe dans son mode souris (sensibilité réglable dans ses options). Le curseur
-; de Windows est retenu dans l'image du jeu (en fenêtré, après un clic dedans) ; mouse_release (F9 par défaut, 0x43)
-; ou Alt+Tab le rendent. Le clavier pilote la manette comme d'habitude (touches key_...). Réglages facultatifs, page
+; (Windows et macOS) est retenu dans l'image du jeu (en fenêtré, après un clic dedans) ; mouse_release (F9 par défaut, 0x43)
+; ou Alt+Tab (Cmd+Tab sur Mac) le rendent. Le clavier pilote la manette comme d'habitude (touches key_...). Réglages facultatifs, page
 ; Contrôles du launcher, onglet Souris : mouse_speed, vitesse de la souris en % (10 à 1000, 100 par défaut) ;
 ; mouse_left (r par défaut), mouse_right (zr), mouse_middle (rstick), mouse_back, mouse_forward, mouse_wheel_up,
 ; mouse_wheel_down : action de la manette de chaque entrée de la souris (a, b, x, y, l, r, zl, zr, plus, minus, lstick,
 ; rstick, up, down, left, right, ls_up, ls_down, ls_left, ls_right, rs_up, rs_down, rs_left, rs_right, left_sl,
 ; left_sr, right_sl, right_sr, ou none).
 ; Mouse and keyboard: true or false. The emulated controller becomes a pair of Joy-Con 2 and the PC mouse the right
-; Joy-Con 2 laid down as a mouse: the game enters its mouse mode (sensitivity set in its options). The Windows cursor is
-; held in the game's picture (windowed: after a click in it); mouse_release (F9 by default, 0x43) or Alt+Tab releases
-; it. The keyboard drives the controller as usual (key_... keys). Optional settings, launcher's Controls page, Mouse
+; Joy-Con 2 laid down as a mouse: the game enters its mouse mode (sensitivity set in its options). The cursor (Windows and macOS) is
+; held in the game's picture (windowed: after a click in it); mouse_release (F9 by default, 0x43) or Alt+Tab (Cmd+Tab on a
+; Mac) releases it. The keyboard drives the controller as usual (key_... keys). Optional settings, launcher's Controls page, Mouse
 ; tab: mouse_speed, mouse speed in % (10 to 1000, 100 by default); mouse_left (r by default), mouse_right (zr),
 ; mouse_middle (rstick), mouse_back, mouse_forward, mouse_wheel_up, mouse_wheel_down: controller action of each mouse
 ; input (a, b, x, y, l, r, zl, zr, plus, minus, lstick, rstick, up, down, left, right, ls_up, ls_down, ls_left,
 ; ls_right, rs_up, rs_down, rs_left, rs_right, left_sl, left_sr, right_sl, right_sr, or none).
 mouse_keyboard = false
+)";
+
+// macOS : la souris qui pilote (2026-12-04)
+const char* const kClePilotage = R"(
+; Souris qui pilote (macOS) : true ou false. La manette reste une manette Pro et la souris pousse le stick gauche
+; (sans effet avec mouse_keyboard = true). Vitesse : mouse_speed. mouse_steer_center : retour du stick au centre, off,
+; slow ou quick. steer_left (a), steer_right (y), steer_middle (minus), steer_back (b), steer_forward (x),
+; steer_wheel_up (up), steer_wheel_down (down) : action de chaque entrée de la souris. Maj gauche accélère (x), Espace
+; freine (b), si aucune action n'a ces touches. F9 (mouse_release) rend le curseur.
+; Mouse steering (macOS): true or false. The controller stays a Pro controller and the mouse pushes the left stick (no
+; effect with mouse_keyboard = true). Speed: mouse_speed. mouse_steer_center: how the stick returns to the centre, off,
+; slow or quick. steer_left (a), steer_right (y), steer_middle (minus), steer_back (b), steer_forward (x),
+; steer_wheel_up (up), steer_wheel_down (down): action of each mouse input. Left Shift boosts (x) and Space brakes (b)
+; when no action has these keys. F9 (mouse_release) frees the cursor.
+mouse_steer = false
+mouse_steer_center = slow
 )";
 
 // Apparu après la 1.0.3 (FSR d'AMD, 2026-11-12)
@@ -448,6 +492,19 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         bool b;
         if (parse_bool(v, &b)) g_settings.zero_page_release = b;
         else HLOG("cfg", "%s: zero_page_release = '%s' invalid (true or false): ignored", src, v.c_str());
+    } else if (k == "start_screen") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.start_screen = b;
+        else HLOG("cfg", "%s: start_screen = '%s' invalid (true or false): ignored", src, v.c_str());
+    } else if (k == "vsync") {
+        std::string m = lower(trim(v));
+        if (m == "off" || m == "false") g_settings.scanline_sync = false;
+        else if (m == "scanline") g_settings.scanline_sync = true;
+        else HLOG("cfg", "%s: vsync = '%s' invalid (off or scanline): ignored", src, v.c_str());
+    } else if (k == "scanline_position") {
+        long n;
+        if (parse_int(v, &n) && n >= 0 && n <= 99) g_settings.scanline_position = (int)n;
+        else HLOG("cfg", "%s: scanline_position = '%s' invalid (0 to 99): ignored", src, v.c_str());
     } else if (k == "frame_pacing") {
         bool b;
         if (parse_bool(v, &b)) g_settings.frame_pacing = b;
@@ -470,13 +527,40 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         bool b;
         if (parse_bool(v, &b)) g_settings.mouse_keyboard = b;
         else HLOG("cfg", "%s: mouse_keyboard = '%s' invalid (true or false): ignored", src, v.c_str());
-#ifndef _WIN32
-        // capture de la souris (hle_kbm.cpp) écrite pour Windows seulement : le mode reste coupé ailleurs
+#if !defined(_WIN32) && !defined(__APPLE__)
+        // capture de la souris (hle_kbm.cpp) écrite pour Windows et macOS : le mode reste coupé ailleurs
         if (g_settings.mouse_keyboard) {
             g_settings.mouse_keyboard = false;
-            HLOG("cfg", "%s: mouse_keyboard needs Windows for now: off", src);
+            HLOG("cfg", "%s: mouse_keyboard needs Windows or macOS for now: off", src);
         }
 #endif
+    } else if (k == "mouse_steer") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.mouse_steer = b;
+        else HLOG("cfg", "%s: mouse_steer = '%s' invalid (true or false): ignored", src, v.c_str());
+#ifndef __APPLE__
+        if (g_settings.mouse_steer) {
+            g_settings.mouse_steer = false;
+            HLOG("cfg", "%s: mouse_steer is only written for macOS for now: off", src);
+        }
+#endif
+    } else if (k == "mouse_steer_center") {
+        const std::string m = lower(trim(v));
+        if (m == "off") g_settings.mouse_steer_center = 0;
+        else if (m == "slow") g_settings.mouse_steer_center = 1;
+        else if (m == "quick") g_settings.mouse_steer_center = 2;
+        else HLOG("cfg", "%s: mouse_steer_center = '%s' invalid (off, slow or quick): ignored", src, v.c_str());
+    } else if (k.rfind("steer_", 0) == 0) {   // action d'une entrée de la souris quand elle pilote
+        static const char* const souris[Settings::M_NB] = {"left", "right", "middle", "back", "forward", "wheel_up",
+                                                           "wheel_down"};
+        int i = 0, b = 0;
+        while (i < Settings::M_NB && k.compare(6, std::string::npos, souris[i]) != 0) i++;
+        const std::string m = lower(v);
+        while (b < Settings::K_NB && m != kNomsActions[b]) b++;
+        if (i >= Settings::M_NB) HLOG("cfg", "%s: unknown key '%s' ignored", src, k.c_str());
+        else if (b < Settings::K_NB || m == "none") g_settings.steer_buttons[i] = (int8_t)(b < Settings::K_NB ? b : -1);
+        else HLOG("cfg", "%s: %s = '%s' invalid (a, b, x, y, l, r, zl, zr, plus, minus, lstick, rstick, up, down, "
+                         "left, right … or none): ignored", src, k.c_str(), v.c_str());
     } else if (k == "mouse_speed") {   // hors limites : ramené dedans, comme le launcher
         long n;
         if (parse_int(v, &n)) {
@@ -502,6 +586,38 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         else HLOG("cfg", "%s: %s = '%s' invalid (a, b, x, y, l, r, zl, zr, plus, minus, lstick, rstick, up, down, "
                          "left, right, ls_up … rs_right, left_sl, left_sr, right_sl, right_sr, none): ignored", src,
                   k.c_str(), v.c_str());
+    } else if (k == "left_stick_response" || k == "right_stick_response") {
+        const std::string m = lower(v);
+        bool ok = false;
+        for (int i = 0; i < 5; i++)
+            if (m == kReponsesStick[i]) g_settings.stick_response[k[0] == 'r'] = i, ok = true;
+        if (!ok) HLOG("cfg", "%s: %s = '%s' invalid (original, precise, linear, quick, custom): ignored", src, k.c_str(), v.c_str());
+    } else if (k == "left_stick_deadzone" || k == "right_stick_deadzone" || k == "left_stick_outer" || k == "right_stick_outer" ||
+               k == "left_trigger_point" || k == "right_trigger_point") {
+        const bool droit = k[0] == 'r', zone = k.find("deadzone") != std::string::npos, bord = k.find("outer") != std::string::npos;
+        const int lo = zone ? 0 : bord ? 60 : 5, hi = zone ? 40 : bord ? 100 : 95;
+        long n;
+        if (parse_int(v, &n) && n >= lo && n <= hi)
+            (zone ? g_settings.stick_deadzone : bord ? g_settings.stick_outer : g_settings.trigger_point)[droit] = (int)n;
+        else HLOG("cfg", "%s: %s = '%s' invalid (%d to %d): ignored", src, k.c_str(), v.c_str(), lo, hi);
+    } else if (k == "left_stick_curve" || k == "right_stick_curve") {
+        int p[3];
+        char reste;
+        if (sscanf(v.c_str(), " %d , %d , %d %c", &p[0], &p[1], &p[2], &reste) == 3 && p[0] >= 0 && p[0] <= p[1] &&
+            p[1] <= p[2] && p[2] <= 100)
+            std::copy(p, p + 3, g_settings.stick_curve[k[0] == 'r']);
+        else HLOG("cfg", "%s: %s = '%s' invalid (three rising values from 0 to 100, e.g. 15,40,70): ignored", src,
+                  k.c_str(), v.c_str());
+    } else if (k == "controller_style") {
+        const std::string m = lower(v);
+        bool ok = false;
+        for (int i = 0; i < 4; i++)
+            if (m == kStylesManette[i]) g_settings.controller_style = i, ok = true;
+        if (!ok) HLOG("cfg", "%s: controller_style = '%s' invalid (auto, playstation, xbox, nintendo): ignored", src, v.c_str());
+    } else if (k == "prompt_icons") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.prompt_icons = b;
+        else HLOG("cfg", "%s: prompt_icons = '%s' invalid (true or false): ignored", src, v.c_str());
     } else if (k == "show_fps") {
         bool b;
         if (parse_bool(v, &b)) g_settings.show_fps = b;
@@ -585,6 +701,11 @@ void load_file(const std::string& path, bool create) {
             fputs(kCleCadence, w);
             fputs(kCleGpu, w);
             fputs(kCleSouris, w);
+#ifdef __APPLE__
+            fputs(kClePilotage, w);
+            fputs(kCleBalayage, w);
+            fputs(kCleDemarrage, w);
+#endif
             fputs(kClePerf, w);   // (sections [performance] puis [menu] : après les réglages sans section)
             fputs(kCleMenu, w);
             fclose(w);
@@ -627,6 +748,11 @@ void load_file(const std::string& path, bool create) {
         if (!vues.count("frame_pacing")) ajout += kCleCadence;
         if (!vues.count("gpu")) ajout += kCleGpu;
         if (!vues.count("mouse_keyboard")) ajout += kCleSouris;
+#ifdef __APPLE__
+        if (!vues.count("mouse_steer")) ajout += kClePilotage;
+        if (!vues.count("vsync")) ajout += kCleBalayage;
+        if (!vues.count("start_screen")) ajout += kCleDemarrage;
+#endif
         if (!vues.count("staging_arena_mb")) ajout += kClePerf;
         if (!vues.count("show_fps")) ajout += kCleMenu;
         if (!ajout.empty()) {
@@ -771,6 +897,8 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_FSR_SHARPNESS")) apply("fsr_sharpness", e, "RECOMP_FSR_SHARPNESS");
     if (const char* e = getenv("RECOMP_GPU")) apply("gpu", e, "RECOMP_GPU");
     if (const char* e = getenv("RECOMP_MOUSE_KEYBOARD")) apply("mouse_keyboard", e, "RECOMP_MOUSE_KEYBOARD");
+    if (const char* e = getenv("RECOMP_MOUSE_STEER")) apply("mouse_steer", e, "RECOMP_MOUSE_STEER");
+    if (const char* e = getenv("RECOMP_VSYNC")) apply("vsync", e, "RECOMP_VSYNC");
     if (const char* e = getenv("RECOMP_HDR")) apply("hdr", e, "RECOMP_HDR");
     if (const char* e = getenv("RECOMP_HDR_PEAK")) apply("hdr_peak", e, "RECOMP_HDR_PEAK");
     if (const char* e = getenv("RECOMP_HDR_PAPER_WHITE")) apply("hdr_paper_white", e, "RECOMP_HDR_PAPER_WHITE");
@@ -798,6 +926,7 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_HUD_EDGES")) apply("hud_edges", e, "RECOMP_HUD_EDGES");
     if (const char* e = getenv("RECOMP_ASYNC_SHADERS")) apply("async_shaders", e, "RECOMP_ASYNC_SHADERS");
     if (const char* e = getenv("RECOMP_SHOW_FPS")) apply("show_fps", e, "RECOMP_SHOW_FPS");
+    if (const char* e = getenv("RECOMP_PROMPT_ICONS")) apply("prompt_icons", e, "RECOMP_PROMPT_ICONS");
     for (int i = 1; i + 1 < argc; i++) {
         std::string a = argv[i];
         if (a == "--refresh") apply("refresh_rate", argv[++i], "command line");
@@ -839,6 +968,9 @@ void settings_init(int argc, char** argv) {
              nom(s.mouse_buttons[0]), nom(s.mouse_buttons[1]), nom(s.mouse_buttons[2]), nom(s.mouse_buttons[3]),
              nom(s.mouse_buttons[4]), nom(s.mouse_buttons[5]), nom(s.mouse_buttons[6]), s.mouse_release);
     }
+    if (s.mouse_steer && !s.mouse_keyboard)
+        HLOG("cfg", "mouse steering: the mouse moves a virtual left stick at %d %%, return to centre %s", s.mouse_speed,
+             s.mouse_steer_center == 0 ? "off" : s.mouse_steer_center == 2 ? "quick" : "slow");
     {   // touches du clavier changées par le joueur (page Contrôles du launcher)
         const Settings defaut;
         int n = 0;

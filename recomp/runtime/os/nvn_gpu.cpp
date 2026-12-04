@@ -15,6 +15,7 @@
 #include "nvn_exec.h"
 #include "gfx.h"
 #include "vk_render.h"
+#include "scanline.h"
 #include "settings.h"
 
 #include <atomic>
@@ -137,6 +138,18 @@ void run_item(Item& it) {
         // l'acquisition d'une texture de fenêtre (gpu_acquire_wait), comme sur la console.
         uint64_t per = vi_vblank_period(), now = rt_cntvct();
         uint64_t vb = (now / per + 1) * per;
+        // Synchronisation par balayage (scanline.h) : l'instant d'inversion vient du balayage réel de l'écran, un
+        // nombre entier de balayages après le précédent ; present() attend la carte graphique puis cet instant.
+        uint64_t flip_ns = 0;
+        if (scanline::active()) {
+            static uint64_t dernier = 0;
+            const uint64_t un = scanline::period_ns(), pas = un * scanline::divisor(settings().refresh_rate);
+            const uint64_t ici = scanline::now_ns();
+            flip_ns = scanline::next_flip_ns(std::max(ici, dernier ? dernier + pas - un / 2 : ici),
+                                             settings().scanline_position);
+            dernier = flip_ns;
+            vb = now + (uint64_t)((double)(flip_ns - ici) * rt_cntfrq() / 1e9);
+        }
         bool a_l_heure;   // l'image suit la précédente d'un seul vblank (ou c'est la première)
         {
             std::lock_guard<std::mutex> lk(g_q_lk);
@@ -158,7 +171,7 @@ void run_item(Item& it) {
             // le vblank suivant : un calage sans condition coûtait 8 % d'images sur la carte AMD intégrée (35 img/s
             // pour 60 demandées). Essayé aussi : ne caler que si l'image est prête un quart de période avant son
             // vblank ; cela annulait le gain à 120 Hz sans rien rendre à cette carte.
-            const bool cale = settings().frame_pacing;   // (lu à chaque image : le menu en jeu le change en direct)
+            const bool cale = settings().frame_pacing && !flip_ns;   // (lu à chaque image : le menu le change en direct)
             static int suite = 0;   // images à l'heure de suite (fil du GPU seulement)
             suite = a_l_heure ? std::min(suite + 1, 100000) : 0;
             if (cale && suite > (int)(rt_cntfrq() / per) / 2) {
@@ -168,7 +181,7 @@ void run_item(Item& it) {
                 g_gpu_phase.store(avant);
             }
         }
-        if (!vkr::present(it.a, it.b, it.crop)) gfx_present(it.clear, it.b);
+        if (!vkr::present(it.a, it.b, it.crop, flip_ns)) gfx_present(it.clear, it.b);
         else gfx_count_frame(it.b);
         vi_frame_displayed(it.b, it.q, vb);
         break;

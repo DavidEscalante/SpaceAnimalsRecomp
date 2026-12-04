@@ -7,6 +7,12 @@
 #include "hos.h"
 #include "settings.h"
 #include "vk_render.h"
+#ifdef __APPLE__
+#include "gfx.h"
+#include "menu.h"
+#include "scanline.h"
+#include <mach-o/dyld.h>
+#endif
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -862,6 +868,60 @@ static void choisir_moltenvk(const char* argv0) {
 }
 #endif
 
+#ifdef __APPLE__
+// Écran de démarrage (réglage start_screen) : le menu seul, avant le jeu. « Jouer » remplace le processus par un
+// nouveau, sans cet écran : le jeu démarre alors comme d'habitude, avec les réglages qui viennent d'être choisis
+// (ceux « au prochain lancement » compris). Le fil principal fait la boucle d'événements, un autre fil l'image.
+static void ecran_de_demarrage(char** argv) {
+    using namespace hos;
+    const bool relance = getenv("RECOMP_NO_START_SCREEN") != nullptr;
+    unsetenv("RECOMP_NO_START_SCREEN");
+    // les lancements sans joueur (relevé des shaders, essais) vont droit au jeu
+    const bool sans_joueur = getenv("RECOMP_WINDOW_HIDDEN") || getenv("RECOMP_KEY_SCRIPT") || getenv("RECOMP_AUTOPRESS");
+    if (relance || !settings().start_screen || (sans_joueur && !getenv("RECOMP_START_SCREEN"))) return;
+    HLOG("main", "start screen");
+    vkr::start_screen_only();
+    static std::atomic<bool> fini{false};
+    std::thread image([] {
+        gfx_open_window(1280, 720);
+        const auto t0 = std::chrono::steady_clock::now();
+        uint64_t n = 0, avant = 0;
+        bool ouvert = false;
+        while (!menu::demarrage_reponse()) {
+            if (gfx_window_handle()) {
+                if (!ouvert) menu::demarrage_ouvrir(), ouvert = true;
+                host_poll_input();
+                uint64_t flip = 0;
+                if (scanline::active())   // la ligne de déchirure se règle aussi sur cet écran
+                    avant = flip = scanline::next_flip_ns(
+                        std::max(scanline::now_ns(), avant + scanline::period_ns() / 2), settings().scanline_position);
+                vkr::present(0, n++, nullptr, flip);
+            }
+            // ni fenêtre ni Vulkan : pas d'écran, le jeu (qui dira lui-même ce qui manque)
+            if (!vkr::available() && std::chrono::steady_clock::now() - t0 > std::chrono::seconds(10)) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        }
+        fini = true;
+    });
+    gfx_boucle_principale([](void*) { return fini.load(); }, nullptr);
+    image.join();
+    if (menu::demarrage_reponse() == 2) {
+        HLOG("main", "start screen: quit");
+        fflush(nullptr);
+        _exit(0);
+    }
+    HLOG("main", "start screen: play");
+    char chemin[4096];
+    uint32_t taille = sizeof chemin;
+    setenv("RECOMP_NO_START_SCREEN", "1", 1);
+    fflush(nullptr);
+    if (_NSGetExecutablePath(chemin, &taille) == 0) execv(chemin, argv);
+    HLOG("main", "start screen: the game could not be restarted (%s)", strerror(errno));
+    fflush(nullptr);
+    _exit(2);
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef __APPLE__
     choisir_moltenvk(argv[0]);
@@ -1026,6 +1086,9 @@ int main(int argc, char** argv) {
             kernel_dump_threads();
         }).detach();
     if (profile_at > 0) std::thread([profile_at] { run_profile(profile_at, 10); }).detach();
+#ifdef __APPLE__
+    ecran_de_demarrage(argv);
+#endif
     run_main_thread(start, 0, mainm ? mainm->base : 0, f2, f3, f4, 0x100000);
     HLOG("main", "end");
     fflush(nullptr);

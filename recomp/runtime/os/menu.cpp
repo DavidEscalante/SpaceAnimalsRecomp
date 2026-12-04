@@ -8,16 +8,20 @@
 // note la place de chaque élément (g_zones) et la souris est essayée contre ces places.
 //
 // Les réglages qui valent tout de suite sont écrits dans les réglages en service (settings_vivants) ; ceux que le jeu
-// ne lit qu'au démarrage sont marqués « au prochain lancement » tant que leur valeur n'est pas celle du départ. Tout
+// ne lit qu'au démarrage sont marqués d'une mention discrète, qui passe à l'ambre tant que leur valeur n'est pas celle du départ. Tout
 // ce que le joueur a changé est écrit dans recomp.ini à la fermeture du menu (settings_enregistrer).
 #include "menu.h"
 
 #include "audio_out.h"
+#include "menu_controls.h"
+#include "stick_response.h"
 #include "menu_ui.h"
+#include "scanline.h"
 #include "settings.h"
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -50,8 +54,12 @@ const Texte TEXTES[] = {
     {"o_graphismes", "GRAPHISMES", "GRAPHICS"},
     {"o_controles", "CONTRÔLES", "CONTROLS"},
     {"o_jeu", "JEU", "GAME"},
-    {"p_manette", "BOUTONS DE LA MANETTE", "CONTROLLER BUTTONS"},
     {"p_clavier", "TOUCHES DU CLAVIER", "KEYBOARD KEYS"},
+    {"p_courbe", "VOTRE COURBE", "YOUR CURVE"},
+    {"dessiner_courbe", "Dessiner la courbe", "Draw the curve"},
+    {"dessiner_courbe_aide",
+     "Trois points à déplacer : ce que le jeu reçoit quand le stick est au quart, à la moitié et aux trois quarts.",
+     "Three points to move: what the game gets with the stick a quarter, half and three quarters of the way."},
     // graphismes
     {"aff", "Affichage", "Display"},
     {"aff_plein", "Plein écran", "Full screen"},
@@ -62,8 +70,21 @@ const Texte TEXTES[] = {
     {"res_auto", "Auto (écran)", "Auto (screen)"},
     {"res_aide", "Taille de l'image que le jeu dessine. Auto : celle de votre écran.",
      "Size of the picture the game draws. Auto: your screen's."},
-    {"hz", "Images par seconde", "Frames per second"},
-    {"hz_aide", "Cadence du jeu. 90 et 120 ne sont pas encore stables.", "The game's frame rate. 90 and 120 are not stable yet."},
+    {"hz", "Limite d'images par seconde", "Frame rate limit"},
+    {"hz_aide", "Le jeu ne dépasse pas ce nombre d'images par seconde.", "The game runs at no more than this many frames per second."},
+    {"vsync", "Synchro verticale", "VSync"},
+    {"vsync_aide", "Balayage (expérimental) : cache la déchirure en inversant l'image à un point fixe du balayage de l'écran. "
+                   "La cadence devient une fraction entière de celle de l'écran.",
+     "Scanline (experimental): hides tearing by flipping each frame at a fixed point of the screen's refresh. "
+     "The frame rate becomes the screen's refresh divided by a whole number."},
+    {"vsync_balayage", "Balayage", "Scanline"},
+    {"vsync_cadence", "En balayage : ", "With Scanline: "},
+    {"vsync_cadence_2", " img/s sur un écran à ", " fps on a screen at "},
+    {"position", "Position de la déchirure", "Tear line position"},
+    {"position_aide", "Les bandes des bords changent de couleur à chaque image : une coupure en travers est la déchirure. "
+                      "Poussez-la hors de l'écran. Aucune coupure à aucune valeur : macOS ne déchire pas l'image.",
+     "The edge bars change colour every frame: a break across them is the tear line. Push it off the screen. "
+     "No break at any value: macOS is not tearing the picture."},
     {"cadence", "Cadence régulière", "Frame pacing"},
     {"cadence_aide", "Chaque image est montrée à un instant fixe, pour un défilement régulier. À désactiver si l'image saccade.",
      "Each frame is shown at a fixed instant, for smooth scrolling. Turn it off if the picture stutters."},
@@ -73,8 +94,24 @@ const Texte TEXTES[] = {
     {"brouillard", "Brouillard", "Fog"},
     {"brouillard_aide", "Brouillard volumétrique du jeu. Désactivé : bien plus rapide sur une petite carte graphique (Steam Deck).",
      "The game's volumetric fog. Off: much faster on a small graphics card (Steam Deck)."},
-    {"souris_vitesse", "Vitesse de la souris", "Mouse speed"},
-    {"souris_vitesse_aide", "Mode souris : déplacements de la souris envoyés au jeu.", "Mouse mode: mouse movement sent to the game."},
+    {"souris_mode", "Souris", "Mouse"},
+    {"souris_mode_aide",
+     "Piloter : la souris pousse le stick gauche. Clic gauche tir, droit bombe, milieu vue, molette looping et demi-tour, "
+     "Maj accélère, Espace freine. Viser : la visée à la souris du jeu (Joy-Con 2). Cliquez dans le jeu ; F9 rend le curseur.",
+     "Steer: the mouse moves the left stick. Left click fires, right bombs, middle changes view, wheel somersaults and "
+     "U-turns, Shift boosts, Space brakes. Aim: the game's own Joy-Con 2 mouse aiming. Click in the game; F9 frees the cursor."},
+    {"souris_non", "Non", "Off"},
+    {"souris_pilote", "Piloter", "Steer the ship"},
+    {"souris_vise", "Viser (jeu)", "Game's aiming"},
+    {"souris_vitesse", "Sensibilité de la souris", "Mouse sensitivity"},
+    {"souris_vitesse_aide", "Plus haut : un petit mouvement suffit.", "Higher: a smaller movement goes further."},
+    {"souris_centre", "Retour au centre", "Return to centre"},
+    {"souris_centre_aide",
+     "Piloter : comment le stick revient quand la souris s'arrête. Aucun : il reste où vous l'avez mis.",
+     "Steering: how the stick comes back when the mouse stops. Off: it stays where you put it."},
+    {"centre_0", "Aucun", "Off"},
+    {"centre_1", "Doux", "Gentle"},
+    {"centre_2", "Vif", "Quick"},
     {"echelle", "Rendu 3D", "3D rendering"},
     {"echelle_natif", "100 % (natif)", "100% (native)"},
     {"echelle_aide",
@@ -136,27 +173,130 @@ const Texte TEXTES[] = {
     {"vib", "Vibrations", "Rumble"},
     {"vib_aide", "Intensité des vibrations de la manette (Xbox, PlayStation 4 et 5, Pro de la Switch).",
      "Strength of the controller's rumble (Xbox, PlayStation 4 and 5, Switch Pro)."},
-    {"manette", "Boutons de la manette", "Controller buttons"},
-    {"manette_aide", "Quel bouton de la manette fait chaque bouton de la Switch. Vaut tout de suite.",
-     "Which controller button presses each Switch button. Applies at once."},
+    // contrôles : les sections de la page, la manette dessinée
+    {"sec_0", "DISPOSITION", "LAYOUT"},
+    {"sec_1", "STICKS", "STICKS"},
+    {"sec_2", "GÂCHETTES", "TRIGGERS"},
+    {"sec_3", "VIBRATIONS", "VIBRATION"},
+    {"sec_4", "CLAVIER · SOURIS", "KEYS · MOUSE"},
+    {"sec_0_aide", "La manette, et ce que chaque bouton envoie à la Switch.", "The controller, and what each button sends to the Switch."},
+    {"sec_1_aide", "Zones mortes et réponse des sticks.", "Stick deadzones and response."},
+    {"sec_2_aide", "Point d'appui des gâchettes.", "Where the triggers register a press."},
+    {"sec_3_aide", "Les vibrations de la manette.", "The controller's rumble."},
+    {"sec_4_aide", "Le jeu au clavier et à la souris.", "Playing with the keyboard and mouse."},
+    {"cote_g", "Gauche", "Left"},
+    {"cote_d", "Droit", "Right"},
+    {"stick_g", "STICK GAUCHE", "LEFT STICK"},
+    {"stick_d", "STICK DROIT", "RIGHT STICK"},
+    {"gachette_g", "GÂCHETTE GAUCHE", "LEFT TRIGGER"},
+    {"gachette_d", "GÂCHETTE DROITE", "RIGHT TRIGGER"},
+    {"reponse", "RÉPONSE", "RESPONSE"},
+    {"appuyee", "APPUYÉE", "PRESSED"},
+    {"entree_sortie", "stick → jeu", "stick → game"},
+    {"stick_vu", "Stick à régler", "Stick to set up"},
+    {"stick_vu_aide",
+     "Le stick dont les réglages sont montrés ci-dessous. Les deux bougent à l'écran avec la manette.",
+     "Which stick the settings below are for. Both move on screen with your controller."},
+    {"courbe", "Réponse", "Response"},
+    {"courbe_0", "D'origine", "Original"},
+    {"courbe_1", "Précise", "Precise"},
+    {"courbe_2", "Linéaire", "Linear"},
+    {"courbe_3", "Vive", "Quick"},
+    {"courbe_4", "Sur mesure", "Custom"},
+    {"point_1", "Courbe à 25 %", "Curve at 25%"},
+    {"point_2", "Courbe à 50 %", "Curve at 50%"},
+    {"point_3", "Courbe à 75 %", "Curve at 75%"},
+    {"point_1_aide",
+     "Ce que le jeu reçoit quand le stick est au quart de sa course. Plus bas : plus fin pour les petites corrections.",
+     "What the game gets with the stick a quarter of the way. Lower: finer for small corrections."},
+    {"point_2_aide",
+     "Ce que le jeu reçoit quand le stick est à mi-course.",
+     "What the game gets with the stick halfway."},
+    {"point_3_aide",
+     "Ce que le jeu reçoit aux trois quarts de la course. Plus haut : le plein virage arrive plus tôt.",
+     "What the game gets three quarters of the way. Higher: you reach a hard turn sooner."},
+    {"courbe_aide",
+     "D'origine : comme jusqu'ici. Précise : plus fine près du centre, pour viser. Linéaire : le jeu reçoit ce que fait le stick. "
+     "Vive : plus forte dès le début. Sur mesure : vous dessinez la courbe.",
+     "Original: as before. Precise: finer near the centre, for aiming. Linear: the game gets what the stick does. "
+     "Quick: stronger from the start. Custom: you draw the curve."},
+    {"zone", "Zone morte", "Deadzone"},
+    {"zone_aide",
+     "La course ignorée au centre (en ambre). Montez-la si le vaisseau dérive quand vous ne touchez pas au stick.",
+     "Travel ignored around the centre (amber). Raise it if the ship drifts while you are not touching the stick."},
+    {"bord", "Limite extérieure", "Outer limit"},
+    {"bord_aide",
+     "Au-delà, le jeu reçoit le stick à fond. Baissez-la si votre stick n'atteint pas le bord du cercle.",
+     "Past this, the game gets the stick fully pushed. Lower it if your stick does not reach the edge of the circle."},
+    {"fixe", "(fixe)", "(fixed)"},
+    {"zones_fixes",
+     "La réponse d'origine a sa zone morte fixe. Choisissez une autre réponse pour la régler.",
+     "The original response has a fixed deadzone. Choose another response to adjust it."},
+    {"sticks_essai", "Les sticks sont libres pour l'essai : choisissez avec la croix.",
+     "The sticks are free to try out here: use the D-pad to move around the menu."},
+    {"remettre_sticks", "Remettre les sticks", "Reset sticks"},
+    {"remettre_sticks_aide", "Les deux sticks reprennent la réponse d'origine.", "Both sticks go back to the original response."},
+    {"appui_g", "Appui de la gâchette gauche", "Left trigger press point"},
+    {"appui_d", "Appui de la gâchette droite", "Right trigger press point"},
+    {"appui_g_aide",
+     "La course à partir de laquelle la gâchette compte comme appuyée. Plus bas : réagit plus tôt.",
+     "How far the trigger has to travel to count as pressed. Lower: it reacts sooner."},
+    {"appui_d_aide",
+     "La course à partir de laquelle la gâchette compte comme appuyée. Plus bas : réagit plus tôt.",
+     "How far the trigger has to travel to count as pressed. Lower: it reacts sooner."},
+    {"remettre_gachettes", "Remettre les gâchettes", "Reset triggers"},
+    {"remettre_gachettes_aide", "Les deux points d'appui d'origine.", "Both press points go back to the original."},
+    {"style_nom", "Manette", "Controller"},
+    {"style_aucune", "aucune détectée", "none detected"},
+    {"style_aide",
+     "La manette dessinée, ses symboles. Auto : celle détectée. Seul le dessin change, pas ce que font les boutons.",
+     "The controller drawn here and its symbols. Auto: the one detected. Only the picture changes, not what the buttons do."},
+    {"ps_1", "Croix", "Cross"},
+    {"ps_2", "Rond", "Circle"},
+    {"ps_3", "Carré", "Square"},
+    {"ps_4", "Triangle", "Triangle"},
+    {"envoie", " envoie Switch ", " sends Switch "},
+    {"envoie_suite",
+     " au jeu. Entrée : appuyez ensuite sur le bouton qui doit l'envoyer à sa place ; les deux échangent.",
+     " to the game. Enter: then press the button that should send it instead; the two swap."},
+    {"envoie_rien",
+     " n'envoie rien. Entrée : appuyez ensuite sur le bouton dont il doit prendre la place.",
+     " sends nothing. Enter: then press the button whose job it should take."},
+    {"attend", "Appuyez sur le bouton de la manette qui doit envoyer Switch ", "Press the controller button that should send Switch "},
+    {"attend_rien", "Appuyez sur le bouton dont il doit prendre la place", "Press the button whose job it should take"},
+    {"attend_fin", ". Échap : annuler.", ". Esc: cancel."},
+    {"aussi", "Aussi : ", "Also: "},
+    {"c_10", "stick G", "L stick"},
+    {"c_11", "stick D", "R stick"},
+    {"c_12", "croix ↑", "D-pad ↑"},
+    {"c_13", "croix ↓", "D-pad ↓"},
+    {"c_14", "croix ←", "D-pad ←"},
+    {"c_15", "croix →", "D-pad →"},
+    {"remettre_manette", "Remettre les boutons", "Reset buttons"},
+    {"essayer", "Essayer la manette", "Test the controller"},
+    {"essayer_aide",
+     "Appuyez sur tout ce que vous voulez : la manette dessinée montre ce que chaque bouton envoie, et rien ne bouge dans le "
+     "menu. Raccourci : Back / Share.",
+     "Press anything you like: the drawing shows what each button sends, and nothing in the menu moves. Shortcut: Back / Share."},
+    {"essai_aide",
+     "Essai en cours : boutons, sticks et gâchettes s'allument sur le dessin. Rien d'autre ne réagit.",
+     "Testing: buttons, sticks and triggers light up on the drawing. Nothing else reacts."},
+    {"essai_sortie", "Maintenez Retour (ou Échap) pour sortir", "Hold Back (or press Esc) to leave"},
+    {"i_essayer", "Essayer", "Test"},
+    {"echange", "Échangé : ", "Swapped: "},
+    {"echange_suite", " utilise maintenant ", " now uses "},
+    {"disposition_croix", "Le stick ne dirige pas ici : utilisez la croix.", "The stick does not steer the menu here: use the D-pad."},
     {"clavier", "Touches du clavier", "Keyboard keys"},
     {"clavier_aide", "Quelle touche fait chaque bouton de la Switch et chaque direction des sticks. Vaut tout de suite.",
      "Which key presses each Switch button and each stick direction. Applies at once."},
     {"defaut", "Par défaut", "Default"},
-    {"perso_m", "Personnalisés", "Custom"},
     {"perso_f", "Personnalisées", "Custom"},
     {"remettre", "Remettre par défaut", "Reset to defaults"},
     {"remettre_aide", "Remet la disposition d'origine.", "Puts the original layout back."},
-    {"ligne_manette_aide",
-     "Entrée : appuyez ensuite sur le bouton de la manette voulu ; s'il était pris, les deux échangent. Gauche et "
-     "Droite : les autres entrées.",
-     "Enter: then press the controller button you want; if it was in use, the two swap. Left and Right: the other inputs."},
-    {"ligne_clavier_aide", "Entrée : appuyez ensuite sur la touche voulue ; si elle était prise, les deux échangent.",
-     "Enter: then press the key you want; if it was in use, the two swap."},
-    {"attente_bouton", "Appuyez sur un bouton…", "Press a button…"},
+    {"ligne_clavier_aide",
+     "Entrée, ou un clic sur la touche : appuyez ensuite sur la touche voulue ; si elle était prise, les deux échangent.",
+     "Enter, or click the key: then press the key you want; if it was in use, the two swap."},
     {"attente_touche", "Appuyez sur une touche…", "Press a key…"},
-    {"attente_bouton_aide", "Appuyez sur le bouton de la manette voulu. Échap : annuler.",
-     "Press the controller button you want. Esc: cancel."},
     {"attente_touche_aide", "Appuyez sur la touche voulue. Échap : annuler. Suppr : aucune touche.",
      "Press the key you want. Esc: cancel. Delete: no key."},
     {"aucune_touche", "Aucune", "None"},
@@ -169,6 +309,13 @@ const Texte TEXTES[] = {
     {"langue", "Langue du jeu", "Game language"},
     {"langue_auto", "Auto (Windows)", "Auto (Windows)"},
     {"langue_aide", "Textes et voix du jeu. Auto : la langue de Windows.", "The game's text and voices. Auto: the Windows language."},
+    {"invites", "Boutons à l'écran", "Button prompts"},
+    {"invites_aide",
+     "Ma manette : les invites du jeu montrent les boutons de votre manette PlayStation ou Xbox, d'après vos réglages. "
+     "Switch : les icônes d'origine.",
+     "My controller: the game's prompts show your PlayStation or Xbox buttons, following your button settings. "
+     "Switch: the original icons."},
+    {"invites_manette", "Ma manette", "My controller"},
     {"fps", "Compteur d'images", "FPS counter"},
     {"fps_aide", "Images par seconde, dans le coin de l'image.", "Frames per second, in the corner of the picture."},
     {"taille", "Taille du menu", "Menu size"},
@@ -182,7 +329,23 @@ const Texte TEXTES[] = {
     {"confirmer", "Confirmer ?", "Confirm?"},
     {"ouvrir", "Changer", "Change"},
     // communs
-    {"relance", "au prochain lancement", "at the next launch"},
+    {"dem_titre", "STAR FOX RECOMP", "STAR FOX RECOMP"},
+    {"dem_jouer", "Jouer", "Play"},
+    {"dem_reglages", "Réglages", "Settings"},
+    {"dem_montrer", "Montrer cet écran", "Show this screen"},
+    {"dem_quitter", "Quitter", "Quit"},
+    {"dem_jouer_aide", "Lance le jeu avec vos réglages.", "Starts the game with your settings."},
+    {"dem_reglages_aide", "Les mêmes réglages qu'avec F1 en jeu, sans avoir à relancer.",
+     "The same settings as F1 in the game, with no restart needed."},
+    {"dem_montrer_aide", "Non : le jeu démarre directement. Se remet avec start_screen = true dans recomp.ini ou F1, onglet Jeu.",
+     "Off: the game starts straight away. Turn it back on with F1, Game tab."},
+    {"dem_quitter_aide", "Ferme sans lancer le jeu.", "Closes without starting the game."},
+    {"dem_note", "Vos changements valent quand vous appuyez sur Jouer.", "Your changes take effect when you press Play."},
+    {"demarrage", "Écran de démarrage", "Start screen"},
+    {"demarrage_aide", "Montre Jouer et Réglages avant de lancer le jeu.", "Shows Play and Settings before the game starts."},
+    {"relance", "redémarrer pour appliquer", "restart to apply"},
+    {"demande", "demande un redémarrage", "needs restart"},
+    {"demande_visee", "visée du jeu : redémarrage", "Game's aiming needs restart"},
     {"relance_note", "S'applique au prochain lancement du jeu.", "Applies the next time the game starts."},
     {"tourne", "Le jeu continue pendant que ce menu est ouvert.", "The game keeps running while this menu is open."},
     {"i_choisir", "Choisir", "Select"},
@@ -280,14 +443,26 @@ struct Choix {
     int volume = 100;      // 0 à 100
     int langue = 0;        // 0 auto, puis kLanguages
     int fps = 0;           // compteur d'images
+    int invites = 1;       // prompt_icons : 0 icônes de la Switch, 1 celles de ma manette
     int taille = 1;        // 0 petit, 1 moyen, 2 grand
     int cadence = 1;       // cadence régulière (frame_pacing)
+    int demarrage = 0;     // écran de démarrage (start_screen)
+    int vsync = 0;         // scanline_sync (macOS)
+    int position = 0;      // scanline_position
     int brouillard = 1;    // brouillard volumétrique (volumetric_fog ; ligne montrée sous Linux, comme dans le launcher)
-    int souris_vitesse = 100;   // mode souris : vitesse en % (mouse_speed)
+    int souris = 0;             // 0 non, 1 pilote (mouse_steer), 2 visée du jeu (mouse_keyboard) ; macOS
+    int souris_vitesse = 100;   // vitesse en % (mouse_speed)
+    int souris_centre = 1;      // mouse_steer_center
     int hdr = 0;           // Settings::hdr (ligne montrée sous macOS)
+    int stick_vu = 0;      // page des sticks : celui qu'on règle (0 gauche, 1 droit ; pas un réglage)
+    int courbe_g = 0, courbe_d = 0;            // Settings::stick_response
+    int zone_g = 10, zone_d = 10;              // Settings::stick_deadzone
+    int bord_g = 95, bord_d = 95;              // Settings::stick_outer
+    int p1_g = 25, p2_g = 50, p3_g = 75;       // Settings::stick_curve
+    int p1_d = 25, p2_d = 50, p3_d = 75;
+    int appui_g = 24, appui_d = 24;            // Settings::trigger_point
 };
 constexpr int kResolutions[] = {0, 720, 1080, 1440, 2160};
-constexpr int kCadences[] = {60, 90, 120};
 constexpr int kEchelles[] = {100, 85, 75, 67};
 Choix g_c, g_depart;
 std::vector<std::string> g_cartes;
@@ -308,7 +483,10 @@ Choix choix_de(const Settings& s) {
     Choix c;
     c.plein_ecran = s.borderless;
     c.resolution = plus_proche(kResolutions, s.resolution);
-    c.hz = plus_proche(kCadences, s.refresh_rate);
+    c.hz = std::clamp(s.refresh_rate, 30, 240);
+    c.vsync = s.scanline_sync;
+    c.demarrage = s.start_screen;
+    c.position = s.scanline_position;
     c.echelle = plus_proche(kEchelles, s.render_scale);
     c.dlss = std::clamp(s.dlss, 0, 5);
     c.dlss_modele = s.dlss_modele == 2;
@@ -322,17 +500,29 @@ Choix choix_de(const Settings& s) {
     for (int i = 0; i < kNbLanguages; i++)
         if (s.language == kLanguages[i]) c.langue = i + 1;
     c.fps = s.show_fps;
+    c.invites = s.prompt_icons;
     c.taille = std::clamp(s.menu_size, 1, 3) - 1;
     c.cadence = s.frame_pacing;
     c.brouillard = s.volumetric_fog;
+    c.souris = s.mouse_keyboard ? 2 : s.mouse_steer ? 1 : 0;
+    c.souris_centre = std::clamp(s.mouse_steer_center, 0, 2);
     c.souris_vitesse = std::clamp(s.mouse_speed, 10, 1000);
     c.hdr = std::clamp(s.hdr, 0, 2);
+    c.courbe_g = std::clamp(s.stick_response[0], 0, 4), c.courbe_d = std::clamp(s.stick_response[1], 0, 4);
+    c.p1_g = s.stick_curve[0][0], c.p2_g = s.stick_curve[0][1], c.p3_g = s.stick_curve[0][2];
+    c.p1_d = s.stick_curve[1][0], c.p2_d = s.stick_curve[1][1], c.p3_d = s.stick_curve[1][2];
+    c.zone_g = s.stick_deadzone[0], c.zone_d = s.stick_deadzone[1];
+    c.bord_g = s.stick_outer[0], c.bord_d = s.stick_outer[1];
+    c.appui_g = s.trigger_point[0], c.appui_d = s.trigger_point[1];
     return c;
 }
 void vers(const Choix& c, Settings& s) {
     s.borderless = c.plein_ecran != 0;
     s.resolution = kResolutions[c.resolution];
-    s.refresh_rate = kCadences[c.hz];
+    s.refresh_rate = c.hz;
+    s.scanline_sync = c.vsync != 0;
+    s.start_screen = c.demarrage != 0;
+    s.scanline_position = c.position;
     s.render_scale = kEchelles[c.echelle];
     s.dlss = c.dlss;
     s.dlss_modele = c.dlss_modele ? 2 : 1;
@@ -343,12 +533,22 @@ void vers(const Choix& c, Settings& s) {
     s.vibration = c.vibration;
     s.language = c.langue >= 1 && c.langue <= kNbLanguages ? kLanguages[c.langue - 1] : "auto";
     s.show_fps = c.fps != 0;
+    s.prompt_icons = c.invites != 0;
     s.menu_size = c.taille + 1;
     s.frame_pacing = c.cadence != 0;
     s.volumetric_fog = c.brouillard != 0;
     s.volume = c.volume;
+    s.mouse_keyboard = c.souris == 2;
+    s.mouse_steer = c.souris == 1;
+    s.mouse_steer_center = c.souris_centre;
     s.mouse_speed = c.souris_vitesse;
     s.hdr = c.hdr;
+    s.stick_response[0] = c.courbe_g, s.stick_response[1] = c.courbe_d;
+    s.stick_deadzone[0] = c.zone_g, s.stick_deadzone[1] = c.zone_d;
+    s.stick_outer[0] = c.bord_g, s.stick_outer[1] = c.bord_d;
+    s.stick_curve[0][0] = c.p1_g, s.stick_curve[0][1] = c.p2_g, s.stick_curve[0][2] = c.p3_g;
+    s.stick_curve[1][0] = c.p1_d, s.stick_curve[1][1] = c.p2_d, s.stick_curve[1][2] = c.p3_d;
+    s.trigger_point[0] = c.appui_g, s.trigger_point[1] = c.appui_d;
 }
 
 // ---- textes des valeurs ----
@@ -357,7 +557,9 @@ std::string tx_res(int v) {
     if (!v) return T("res_auto");
     return std::to_string(kResolutions[v]) + (kResolutions[v] == 2160 ? "p (4K)" : "p");
 }
-std::string tx_hz(int v) { return std::to_string(kCadences[v]); }
+std::string tx_hz(int v) { return std::to_string(v); }
+std::string tx_vsync(int v) { return T(v ? "vsync_balayage" : "non"); }
+std::string tx_position(int v) { return std::to_string(v); }
 std::string tx_echelle(int v) { return v ? pourcent(kEchelles[v]) : T("echelle_natif"); }
 std::string tx_dlss(int v) {
     static const char* const t[] = {"non", "dlss_dlaa", "q_qualite", "dlss_equilibre", "q_perf", "q_ultra"};
@@ -382,8 +584,13 @@ std::string tx_langue(int v) {
     return T((std::string("l_") + kLanguages[v - 1]).c_str());
 }
 std::string tx_oui_non(int v) { return T(v ? "oui" : "non"); }
+std::string tx_souris(int v) { return T(v == 2 ? "souris_vise" : v == 1 ? "souris_pilote" : "souris_non"); }
+std::string tx_centre(int v) { return T(v == 0 ? "centre_0" : v == 2 ? "centre_2" : "centre_1"); }
+std::string tx_invites(int v) { return v ? T("invites_manette") : "Switch"; }
 std::string tx_hdr(int v) { return T(v == Settings::HDR_OUI ? "oui" : v == Settings::HDR_NON ? "non" : "auto"); }
 std::string tx_taille(int v) { return T(v == 0 ? "taille_1" : v == 2 ? "taille_3" : "taille_2"); }
+std::string tx_cote(int v) { return T(v ? "cote_d" : "cote_g"); }
+std::string tx_courbe(int v) { return T(("courbe_" + std::to_string(v)).c_str()); }
 
 // ---- réglages qui valent tout de suite ----
 void ap_aff(int v) { hote::plein_ecran(v != 0); }
@@ -392,13 +599,37 @@ void ap_vib(int v) { settings_vivants().vibration = v; }
 void ap_volume(int v) { audio_out::set_volume(v); }
 void ap_fps(int v) { settings_vivants().show_fps = v != 0; }
 void ap_taille(int v) { settings_vivants().menu_size = v + 1; }
+void ap_invites(int v) { settings_vivants().prompt_icons = v != 0; }   // textures renvoyées à leur prochain usage
 void ap_cadence(int v) { settings_vivants().frame_pacing = v != 0; }   // lu à chaque image (nvn_gpu.cpp)
+void ap_vsync(int v) { settings_vivants().scanline_sync = v != 0; }     // lus à chaque image (nvn_gpu.cpp)
+void ap_position(int v) { settings_vivants().scanline_position = v; }
+void ap_demarrage(int v) { settings_vivants().start_screen = v != 0; }
 void ap_souris(int v) { settings_vivants().mouse_speed = v; }           // lu à chaque état de la souris (hle_kbm.cpp)
+// piloter ou non vaut tout de suite, sauf quand le jeu a démarré en visée à la souris (manette présentée en Joy-Con 2)
+void ap_souris_mode(int v) {
+    if (!settings().mouse_keyboard) settings_vivants().mouse_steer = v == 1;
+}
+void ap_centre(int v) { settings_vivants().mouse_steer_center = v; }
+// sticks et gâchettes : lus à chaque lecture des manettes (input.cpp)
+void ap_courbe_g(int v) { settings_vivants().stick_response[0] = v; }
+void ap_courbe_d(int v) { settings_vivants().stick_response[1] = v; }
+void ap_zone_g(int v) { settings_vivants().stick_deadzone[0] = v; }
+void ap_zone_d(int v) { settings_vivants().stick_deadzone[1] = v; }
+void ap_bord_g(int v) { settings_vivants().stick_outer[0] = v; }
+void ap_bord_d(int v) { settings_vivants().stick_outer[1] = v; }
+template <int COTE, int K>
+void ap_point(int v) { settings_vivants().stick_curve[COTE][K] = v; }
+void ap_appui_g(int v) { settings_vivants().trigger_point[0] = v; }
+void ap_appui_d(int v) { settings_vivants().trigger_point[1] = v; }
 
 // ---------------------------------------------------------------- lignes
-enum Vue { V_GRAPHISMES, V_CONTROLES, V_JEU, V_NB_ONGLETS, V_MANETTE = V_NB_ONGLETS, V_CLAVIER, V_NB };
+enum Vue { V_GRAPHISMES, V_CONTROLES, V_JEU, V_NB_ONGLETS, V_CLAVIER = V_NB_ONGLETS, V_COURBE, V_NB };
+// sections de la page Contrôles, dans la liste de gauche (la disposition : la manette dessinée, menu_controls.cpp)
+enum Section { SEC_DISPOSITION, SEC_STICKS, SEC_GACHETTES, SEC_VIBRATION, SEC_CLAVIER, SEC_NB };
+int g_section = SEC_DISPOSITION;
+bool g_dans = false;   // la page de la section a la main (sinon la liste des sections)
 enum Genre { G_CHOIX, G_CURSEUR, G_PAGE, G_ACTION };
-enum Action { AC_AUCUNE, AC_QUITTER };
+enum Action { AC_AUCUNE, AC_QUITTER, AC_REMETTRE_STICKS, AC_REMETTRE_GACHETTES };
 struct Ligne {
     int vue;
     Genre genre;
@@ -411,10 +642,20 @@ struct Ligne {
     void (*applique)(int) = nullptr;   // réglage qui vaut tout de suite
     int ouvre = -1;                    // G_PAGE : la page ouverte
     Action action = AC_AUCUNE;         // G_ACTION
+    int section = -1;                  // page Contrôles : sa section
+    int cote = -1;                     // page des sticks : le stick qu'elle règle
+    int point = -1;                    // un point de sa courbe sur mesure
+    bool sur_mesure = false;           // montrée seulement avec la courbe sur mesure
 };
 std::vector<Ligne> g_lignes;
 
+int Choix::* points_de(int cote, int k) {
+    static int Choix::* const t[2][3] = {{&Choix::p1_g, &Choix::p2_g, &Choix::p3_g}, {&Choix::p1_d, &Choix::p2_d, &Choix::p3_d}};
+    return t[cote][k];
+}
 void lignes_init() {
+    void (*const ap_g[3])(int) = {ap_point<0, 0>, ap_point<0, 1>, ap_point<0, 2>};
+    void (*const ap_d[3])(int) = {ap_point<1, 0>, ap_point<1, 1>, ap_point<1, 2>};
     auto choix = [](int vue, const char* nom, int Choix::* v, int hi, std::string (*tx)(int), bool relance, const char* cle,
                     void (*ap)(int) = nullptr) {
         Ligne l{vue, G_CHOIX, nom, v, 0, hi, 1, tx, relance, cle, ap};
@@ -426,7 +667,20 @@ void lignes_init() {
     };
     choix(V_GRAPHISMES, "aff", &Choix::plein_ecran, 1, tx_aff, false, "window_mode", ap_aff);
     choix(V_GRAPHISMES, "res", &Choix::resolution, 4, tx_res, true, "resolution");
-    choix(V_GRAPHISMES, "hz", &Choix::hz, 2, tx_hz, true, "refresh_rate");
+    {   // limite d'images par seconde
+#ifdef __APPLE__
+        const int haut = std::max(120, g_c.hz);   // essai à 144 (2026-12-04) : le jeu reste à 120 images par seconde
+#else
+        const int haut = std::max(240, g_c.hz);
+#endif
+        Ligne l{V_GRAPHISMES, G_CURSEUR, "hz", &Choix::hz, 30, haut, 1, tx_hz, true, "refresh_rate"};
+        g_lignes.push_back(l);
+    }
+#ifdef __APPLE__
+    choix(V_GRAPHISMES, "vsync", &Choix::vsync, 1, tx_vsync, false, "vsync", ap_vsync);
+    g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "position", &Choix::position, 0, 99, 1, tx_position, false, "scanline_position",
+                        ap_position});
+#endif
     choix(V_GRAPHISMES, "cadence", &Choix::cadence, 1, tx_oui_non, false, "frame_pacing", ap_cadence);
 #ifdef __APPLE__
     choix(V_GRAPHISMES, "hdr", &Choix::hdr, 2, tx_hdr, true, "hdr");
@@ -441,21 +695,67 @@ void lignes_init() {
     choix(V_GRAPHISMES, "fsr_version", &Choix::fsr_version, 2, tx_fsr_version, true, "fsr_version");
     curseur(V_GRAPHISMES, "nettete", &Choix::nettete, 10, tx_nettete, "fsr_sharpness", ap_nettete);
     choix(V_GRAPHISMES, "carte", &Choix::carte, (int)g_cartes.size(), tx_carte, true, "gpu");
+    // sticks : le choix du stick, puis ses trois réglages (ceux de l'autre ne sont pas montrés)
+    {
+        choix(V_CONTROLES, "stick_vu", &Choix::stick_vu, 1, tx_cote, false, nullptr);
+        g_lignes.back().section = SEC_STICKS;
+        struct { int Choix::* courbe; int Choix::* zone; int Choix::* bord; const char* cles[3]; void (*ap[3])(int); } const cotes[2] = {
+            {&Choix::courbe_g, &Choix::zone_g, &Choix::bord_g, {"left_stick_response", "left_stick_deadzone", "left_stick_outer"},
+             {ap_courbe_g, ap_zone_g, ap_bord_g}},
+            {&Choix::courbe_d, &Choix::zone_d, &Choix::bord_d, {"right_stick_response", "right_stick_deadzone", "right_stick_outer"},
+             {ap_courbe_d, ap_zone_d, ap_bord_d}}};
+        for (int i = 0; i < 2; i++) {
+            const auto& k = cotes[i];
+            Ligne r{V_CONTROLES, G_CHOIX, "courbe", k.courbe, 0, 4, 1, tx_courbe, false, k.cles[0], k.ap[0]};
+            Ligne z{V_CONTROLES, G_CURSEUR, "zone", k.zone, 0, 40, 1, pourcent, false, k.cles[1], k.ap[1]};
+            Ligne b{V_CONTROLES, G_CURSEUR, "bord", k.bord, 60, 100, 1, pourcent, false, k.cles[2], k.ap[2]};
+            for (Ligne* l : {&r, &z, &b}) l->section = SEC_STICKS, l->cote = i, g_lignes.push_back(*l);
+            // les trois points, montrés seulement avec la courbe sur mesure
+            static const char* const noms[3] = {"point_1", "point_2", "point_3"};
+            for (int n = 0; n < 3; n++) {
+                Ligne p{V_COURBE, G_CURSEUR, noms[n], points_de(i, n), 0, 100, 5, pourcent, false,
+                        i ? "right_stick_curve" : "left_stick_curve", i ? ap_d[n] : ap_g[n]};
+                p.section = SEC_STICKS, p.cote = i, p.point = n;
+                g_lignes.push_back(p);
+            }
+            Ligne page{V_CONTROLES, G_PAGE, "dessiner_courbe"};
+            page.ouvre = V_COURBE, page.section = SEC_STICKS, page.cote = i, page.sur_mesure = true;
+            g_lignes.insert(g_lignes.end() - 5, page);   // sous « Réponse » (avant zone, limite et les trois points)
+        }
+        Ligne d{V_CONTROLES, G_ACTION, "remettre_sticks"};
+        d.action = AC_REMETTRE_STICKS, d.section = SEC_STICKS;
+        g_lignes.push_back(d);
+        Ligne g1{V_CONTROLES, G_CURSEUR, "appui_g", &Choix::appui_g, 5, 95, 1, pourcent, false, "left_trigger_point", ap_appui_g};
+        Ligne g2{V_CONTROLES, G_CURSEUR, "appui_d", &Choix::appui_d, 5, 95, 1, pourcent, false, "right_trigger_point", ap_appui_d};
+        Ligne g3{V_CONTROLES, G_ACTION, "remettre_gachettes"};
+        g3.action = AC_REMETTRE_GACHETTES;
+        for (Ligne* l : {&g1, &g2, &g3}) l->section = SEC_GACHETTES, g_lignes.push_back(*l);
+    }
     curseur(V_CONTROLES, "vib", &Choix::vibration, 10, tx_vib, "vibration", ap_vib);
-    if (settings().mouse_keyboard) {   // mode souris (lu au démarrage) : sa vitesse, qui vaut tout de suite
+    g_lignes.back().section = SEC_VIBRATION;
+#ifdef __APPLE__
+    choix(V_CONTROLES, "souris_mode", &Choix::souris, 2, tx_souris, true, "mouse_keyboard", ap_souris_mode);
+    g_lignes.back().section = SEC_CLAVIER;
+    {   // sensibilité et retour au centre : montrées quand la souris sert (lignes_de)
         Ligne l{V_CONTROLES, G_CURSEUR, "souris_vitesse", &Choix::souris_vitesse, 10, std::max(500, g_c.souris_vitesse), 10,
                 pourcent, false, "mouse_speed", ap_souris};
+        l.section = SEC_CLAVIER;
         g_lignes.push_back(l);
+        choix(V_CONTROLES, "souris_centre", &Choix::souris_centre, 2, tx_centre, false, "mouse_steer_center", ap_centre);
+        g_lignes.back().section = SEC_CLAVIER;
     }
-    Ligne manette{V_CONTROLES, G_PAGE, "manette"};
-    manette.ouvre = V_MANETTE;
-    g_lignes.push_back(manette);
+#endif
     Ligne clavier{V_CONTROLES, G_PAGE, "clavier"};
     clavier.ouvre = V_CLAVIER;
+    clavier.section = SEC_CLAVIER;
     g_lignes.push_back(clavier);
     curseur(V_JEU, "volume", &Choix::volume, 5, tx_volume, nullptr, ap_volume);
     choix(V_JEU, "langue", &Choix::langue, kNbLanguages, tx_langue, true, "language");
+    choix(V_JEU, "invites", &Choix::invites, 1, tx_invites, false, "prompt_icons", ap_invites);
     choix(V_JEU, "fps", &Choix::fps, 1, tx_oui_non, false, "show_fps", ap_fps);
+#ifdef __APPLE__
+    choix(V_JEU, "demarrage", &Choix::demarrage, 1, tx_oui_non, false, "start_screen", ap_demarrage);
+#endif
     choix(V_JEU, "taille", &Choix::taille, 2, tx_taille, false, "menu_size", ap_taille);
     Ligne quitter{V_JEU, G_ACTION, "quitter"};
     quitter.action = AC_QUITTER;
@@ -464,14 +764,20 @@ void lignes_init() {
 std::vector<int> lignes_de(int vue) {
     std::vector<int> v;
     for (int i = 0; i < (int)g_lignes.size(); i++)
-        if (g_lignes[i].vue == vue) v.push_back(i);
+        if (g_lignes[i].vue == vue && (g_lignes[i].cote < 0 || g_lignes[i].cote == g_c.stick_vu) &&
+            (vue != V_CONTROLES || g_lignes[i].section == g_section) &&
+            (g_lignes[i].v != &Choix::souris_vitesse || g_c.souris) &&
+            (g_lignes[i].v != &Choix::position || g_c.vsync) &&
+            (g_lignes[i].v != &Choix::souris_centre || g_c.souris == 1) &&
+            (!g_lignes[i].sur_mesure || (g_c.stick_vu ? g_c.courbe_d : g_c.courbe_g) == stick::R_MESURE))
+            v.push_back(i);
     return v;
 }
 // Touches du clavier montrées : SL et SR de chaque Joy-Con (les dernières actions) seulement en mode souris, comme la
 // page Contrôles du launcher (la manette Pro, sinon, n'en a pas)
 int nb_touches() { return settings().mouse_keyboard ? Settings::K_NB : Settings::K_LSL; }
 int nb_lignes(int vue) {
-    if (vue == V_MANETTE) return Settings::PAD_NB + 1;   // les boutons, puis « Remettre par défaut »
+    if (vue == V_CONTROLES && g_section == SEC_DISPOSITION) return controls::C_NB;
     if (vue == V_CLAVIER) return nb_touches() + 1;
     return (int)lignes_de(vue).size();
 }
@@ -494,6 +800,12 @@ bool g_pret = false;
 int g_vue = V_GRAPHISMES;
 int g_sel[V_NB] = {}, g_defil[V_NB] = {};
 std::atomic<int> g_attente{0};   // 0 non, 1 le prochain bouton de la manette, 2 la prochaine touche : pour la ligne choisie
+std::chrono::steady_clock::time_point g_attente_t;   // attente d'une touche : annulée après kAttente secondes
+constexpr double kAttente = 6.0;
+std::atomic<bool> g_essai{false};   // essai de la manette (page « disposition ») : elle ne dirige plus le menu
+std::chrono::steady_clock::time_point g_essai_t;   // depuis quand Retour est tenu pendant l'essai
+float g_essai_part = 0;   // part de la seconde de maintien qui en sort
+int g_echange = -1, g_echange_pour = -1;   // dernier échange de touches : action déplacée, ligne qui l'a pris
 bool g_confirme = false;   // « Quitter le jeu » attend son deuxième appui
 bool g_pad_dernier = false;   // la dernière entrée venait d'une manette
 uint32_t g_pad_avant = 0, g_pad_ignore = 0;
@@ -502,15 +814,14 @@ std::chrono::steady_clock::time_point g_dir_t, g_t0;
 std::set<std::string> g_cles;   // clés de recomp.ini à écrire à la fermeture
 bool g_volume_change = false;
 bool g_volume_garde = true;     // le volume a pu être écrit pour le launcher
+std::atomic<bool> g_demarrage{false};   // écran de démarrage (le jeu n'est pas lancé)
+std::atomic<int> g_dem_reponse{0};
+int g_dem_sel = 0;
+uint32_t g_dem_avant = 0;
 float g_souris_x = -1, g_souris_y = -1;
 float g_h = 720;   // hauteur de la fenêtre au dernier dessin
 
 // places des éléments au dernier dessin, pour la souris
-enum GenreZone { Z_LIGNE, Z_ONGLET, Z_GAUCHE, Z_DROITE, Z_CURSEUR };
-struct Zone {
-    ImVec2 a, b;
-    int genre, i;
-};
 std::vector<Zone> g_zones;
 
 uint32_t bit(int entree) { return 1u << entree; }
@@ -524,10 +835,6 @@ int entree_retour() {
     return e != entree_valider() ? e : e == Settings::P_SUD ? Settings::P_EST : Settings::P_SUD;
 }
 
-bool defaut_manette() {
-    const Settings d;
-    return !memcmp(d.pad, settings().pad, sizeof d.pad);
-}
 bool defaut_clavier() {
     const Settings d;
     return !memcmp(d.keys, settings().keys, sizeof d.keys);
@@ -558,24 +865,38 @@ void ouvrir() {
     g_c.volume = audio_out::volume();
     g_confirme = false;
     g_attente = 0;
+    g_dans = false;
     g_pad_ignore = g_pad.load();   // les boutons qui l'ont ouvert ne comptent pas tant qu'ils restent appuyés
     g_pad_avant = 0;
     g_dir = -1;
+    g_essai = false;
+    g_echange = -1;
     g_ouvert = true;
 }
 void fermer() {
     g_attente = 0;
+    g_essai = false;
     g_confirme = false;
     enregistrer();
     g_relache = true;
     g_ouvert = false;
 }
 
+// zone morte et limite d'un stick à la réponse d'origine : fixes
+bool bloquee(const Ligne& l) {
+    return l.section == SEC_STICKS && l.genre == G_CURSEUR && !(l.cote ? g_c.courbe_d : g_c.courbe_g);
+}
 void changer(const Ligne& l, int v) {
-    if (!l.v || g_c.*l.v == v) return;
+    if (l.point >= 0) {   // courbe croissante : un point reste entre ses voisins
+        const int bas = l.point ? g_c.*points_de(l.cote, l.point - 1) : 0;
+        const int haut = l.point < 2 ? g_c.*points_de(l.cote, l.point + 1) : 100;
+        v = std::clamp(v, bas, haut);
+    }
+    if (!l.v || g_c.*l.v == v || bloquee(l)) return;
     g_c.*l.v = v;
     if (l.applique) l.applique(v);
     if (l.cle) g_cles.insert(l.cle);
+    if (l.v == &Choix::souris) g_cles.insert("mouse_steer");   // les deux clés disent le choix
     if (l.v == &Choix::volume) g_volume_change = true;
 }
 
@@ -592,17 +913,66 @@ void donner_bouton(int action, int entree) {   // une entrée déjà prise aille
 void donner_touche(int action, unsigned sc) {
     Settings& s = settings_vivants();
     const unsigned avant = s.keys[action];
+    g_echange = -1;
     if (sc)
         for (int j = 0; j < Settings::K_NB; j++)
-            if (j != action && s.keys[j] == sc) s.keys[j] = avant;
+            if (j != action && s.keys[j] == sc) s.keys[j] = avant, g_echange = j, g_echange_pour = action;
     s.keys[action] = sc;
     g_cles.insert("key_");
 }
-void remettre(int vue) {
+void remettre_touches() {
     const Settings d;
     Settings& s = settings_vivants();
-    if (vue == V_MANETTE) memcpy(s.pad, d.pad, sizeof d.pad), g_cles.insert("pad_");
-    else memcpy(s.keys, d.keys, sizeof d.keys), g_cles.insert("key_");
+    memcpy(s.keys, d.keys, sizeof d.keys), g_cles.insert("key_");
+}
+void remettre_sticks() {
+    const Settings d;
+    const Choix defaut = choix_de(d);
+    for (const Ligne& l : g_lignes)
+        if (l.section == SEC_STICKS && l.cle) {
+            g_c.*l.v = defaut.*l.v;
+            l.applique(g_c.*l.v);
+            g_cles.insert(l.cle);
+        }
+}
+void remettre_gachettes() {
+    const Settings d;
+    const Choix defaut = choix_de(d);
+    for (const Ligne& l : g_lignes)
+        if (l.section == SEC_GACHETTES && l.cle) g_c.*l.v = defaut.*l.v, l.applique(g_c.*l.v), g_cles.insert(l.cle);
+}
+void remettre_boutons() {
+    const Settings d;
+    Settings& s = settings_vivants();
+    memcpy(s.pad, d.pad, sizeof d.pad), g_cles.insert("pad_");
+}
+
+// ---- la manette dessinée ----
+std::mutex g_brut_mx;
+Brut g_brut;
+Brut brut() {
+    std::lock_guard<std::mutex> lk(g_brut_mx);
+    return g_brut;
+}
+// famille dessinée : le choix du joueur, sinon celle détectée, sinon Xbox
+int style_dessine() {
+    const int choix = std::clamp(settings().controller_style, 0, 3);
+    if (choix) return choix;
+    const int f = brut().famille;
+    return f ? f : controls::S_XBOX;
+}
+// bouton de la Switch que l'entrée e envoie, -1 : aucun
+int action_de(int e) {
+    for (int i = 0; i < Settings::PAD_NB; i++)
+        if (settings().pad[i] == e) return i;
+    return -1;
+}
+// l'entrée `choisie` à l'écran, puis le bouton q appuyé : q prend ce que choisie envoyait (les deux échangent) ; si elle
+// n'envoyait rien, elle prend ce que q envoyait
+void reassigner(int choisie, int q) {
+    const int a = action_de(choisie);
+    if (a >= 0) donner_bouton(a, q);
+    else if (const int b = action_de(q); b >= 0) donner_bouton(b, choisie);
 }
 std::string nom_bouton(int action) {
     static const char* const lettres[] = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+", "−"};
@@ -624,6 +994,7 @@ enum Act { A_HAUT, A_BAS, A_GAUCHE, A_DROITE, A_VALIDER, A_RETOUR, A_ONGLET_G, A
 
 void aller_onglet(int o) {
     g_vue = (o % V_NB_ONGLETS + V_NB_ONGLETS) % V_NB_ONGLETS;
+    g_dans = false;
     g_confirme = false;
     g_attente = 0;
 }
@@ -635,10 +1006,105 @@ void pas_de_valeur(const Ligne& l, int sens) {
     else if (v < l.lo) v = l.hi;
     changer(l, v);
 }
+void choisir_style(int sens) {
+    settings_vivants().controller_style = (std::clamp(settings().controller_style, 0, 3) + 4 + sens) % 4;
+    g_cles.insert("controller_style");
+}
+// essai de la manette : la page « disposition », où rien ne dirige plus le menu jusqu'à Retour tenu, Échap ou un clic
+void essayer() {
+    g_vue = V_CONTROLES, g_section = SEC_DISPOSITION, g_dans = true;
+    g_sel[V_CONTROLES] = controls::C_ESSAI;
+    g_confirme = false, g_attente = 0;
+    g_essai = true, g_essai_part = 0;
+    g_essai_t = {};
+}
+// la page Contrôles : la liste des sections, ou la page de la section choisie
+void agir_controles(Act a) {
+    using namespace controls;
+    int& sel = g_sel[V_CONTROLES];
+    if (!g_dans) {
+        if (a == A_HAUT) g_section = (g_section + SEC_NB - 1) % SEC_NB, sel = 0;
+        else if (a == A_BAS) g_section = (g_section + 1) % SEC_NB, sel = 0;
+        else if (a == A_DROITE || a == A_VALIDER) g_dans = true, sel = 0;
+        else if (a == A_RETOUR) fermer();
+        return;
+    }
+    if (a == A_RETOUR) {
+        g_dans = false;
+        return;
+    }
+    if (g_section != SEC_DISPOSITION) {   // des lignes à valeur
+        const std::vector<int> lv = lignes_de(V_CONTROLES);
+        const int n = (int)lv.size();
+        if (!n) return;
+        sel = std::clamp(sel, 0, n - 1);
+        if (a == A_HAUT) sel = (sel + n - 1) % n;
+        else if (a == A_BAS) sel = (sel + 1) % n;
+        else if (g_lignes[lv[sel]].genre == G_PAGE) {
+            if (a == A_VALIDER || a == A_DROITE) g_vue = g_lignes[lv[sel]].ouvre;
+            else if (a == A_GAUCHE) g_dans = false;
+        } else if (g_lignes[lv[sel]].genre == G_ACTION) {
+            if (a == A_VALIDER) {   // remise par défaut : au deuxième appui
+                if (!g_confirme) {
+                    g_confirme = true;
+                } else {
+                    g_confirme = false;
+                    if (g_lignes[lv[sel]].action == AC_REMETTRE_STICKS) remettre_sticks();
+                    else remettre_gachettes();
+                }
+            } else if (a == A_GAUCHE) {
+                g_dans = false;
+            }
+        } else if (a != A_VALIDER) pas_de_valeur(g_lignes[lv[sel]], a == A_GAUCHE ? -1 : 1);
+        return;
+    }
+    if (sel == C_STYLE) {
+        if (a == A_GAUCHE) choisir_style(-1);
+        else if (a == A_DROITE || a == A_VALIDER) choisir_style(1);
+        else if (a == A_BAS) sel = C_GAUCHE;
+        else if (a == A_HAUT) sel = C_ESSAI;
+        return;
+    }
+    if (sel == C_REMETTRE) {
+        if (a == A_VALIDER) {
+            if (!g_confirme) g_confirme = true;
+            else g_confirme = false, remettre_boutons();
+        } else if (a == A_HAUT) sel = C_DROITE + C_PAR_COTE - 1;
+        else if (a == A_BAS) sel = C_STYLE;
+        else if (a == A_GAUCHE) sel = C_ESSAI;
+        return;
+    }
+    if (sel == C_ESSAI) {
+        if (a == A_VALIDER) essayer();
+        else if (a == A_HAUT) sel = C_GAUCHE + C_PAR_COTE - 1;
+        else if (a == A_BAS) sel = C_STYLE;
+        else if (a == A_DROITE) sel = C_REMETTRE;
+        else if (a == A_GAUCHE) g_dans = false;
+        return;
+    }
+    const bool droite = sel >= C_DROITE;
+    const int rang = sel - (droite ? C_DROITE : C_GAUCHE);
+    if (a == A_HAUT) sel = rang ? sel - 1 : C_STYLE;
+    else if (a == A_BAS) sel = rang < C_PAR_COTE - 1 ? sel + 1 : droite ? C_REMETTRE : C_ESSAI;
+    else if (a == A_GAUCHE) {
+        if (droite) sel -= C_PAR_COTE;
+        else g_dans = false;
+    } else if (a == A_DROITE) {
+        if (!droite) sel += C_PAR_COTE;
+    } else if (a == A_VALIDER) {
+        g_attente = 1;
+        g_pad_ignore |= g_pad.load();   // le bouton qui valide n'est pas la réponse
+    }
+}
+
 void agir(Act a) {
     const int n = nb_lignes(g_vue);
     int& sel = g_sel[g_vue];
     if (a != A_VALIDER) g_confirme = false;
+    if (g_vue == V_CONTROLES && a != A_ONGLET_G && a != A_ONGLET_D) {
+        agir_controles(a);
+        return;
+    }
     switch (a) {
     case A_HAUT: sel = (sel + n - 1) % n; return;
     case A_BAS: sel = (sel + 1) % n; return;
@@ -654,18 +1120,16 @@ void agir(Act a) {
         return;
     default: break;
     }
-    if (g_vue == V_MANETTE || g_vue == V_CLAVIER) {
-        const bool manette = g_vue == V_MANETTE;
-        const int actions = manette ? Settings::PAD_NB : nb_touches();
-        if (sel >= actions) {   // « Remettre par défaut »
-            if (a == A_VALIDER) remettre(g_vue);
+    if (g_vue == V_CLAVIER) {
+        if (sel >= nb_touches()) {   // « Remettre par défaut », au deuxième appui
+            if (a != A_VALIDER) return;
+            if (!g_confirme) g_confirme = true;
+            else g_confirme = false, g_echange = -1, remettre_touches();
         } else if (a == A_VALIDER) {
-            g_attente = manette ? 1 : 2;
+            g_attente = 2;
+            g_attente_t = std::chrono::steady_clock::now();
+            g_echange = -1;
             g_pad_ignore |= g_pad.load();   // le bouton qui valide n'est pas la réponse
-        } else if (manette) {   // Gauche et Droite : l'entrée d'avant, la suivante
-            const int e = (settings().pad[sel] + (a == A_DROITE ? 1 : Settings::P_NB - 1)) % Settings::P_NB;
-            settings_vivants().pad[sel] = (uint8_t)e;
-            g_cles.insert("pad_");
         }
         return;
     }
@@ -690,6 +1154,10 @@ void agir(Act a) {
 // ---------------------------------------------------------------- entrées
 void touche_menu(const Ev& e) {
     g_pad_dernier = false;
+    if (g_essai) {   // essai de la manette : seul Échap (ou F1) agit
+        if (!e.repetee && (e.tv == TV_ECHAP || e.tv == TV_RETOUR)) g_essai = false;
+        return;
+    }
     if (g_attente) {   // la touche attendue (page du clavier), ou Échap pour annuler
         if (e.repetee) return;
         if (e.tv == TV_ECHAP || e.tv == TV_F1) {
@@ -709,8 +1177,10 @@ void touche_menu(const Ev& e) {
     case TV_GAUCHE: agir(A_GAUCHE); break;
     case TV_DROITE: agir(A_DROITE); break;
     case TV_ENTREE:
-    case TV_ESPACE:
         if (!e.repetee) agir(A_VALIDER);
+        break;
+    case TV_ESPACE:   // pas sur la page du clavier : on l'essaie, elle ne doit pas lancer un changement de touche
+        if (!e.repetee && g_vue != V_CLAVIER) agir(A_VALIDER);
         break;
     case TV_ECHAP:
     case TV_RETOUR:
@@ -736,6 +1206,10 @@ const Zone* zone_sous(float x, float y, int genre_min) {
 }
 void clic_menu(int bouton) {
     g_pad_dernier = false;
+    if (g_essai) {   // un clic sort de l'essai
+        g_essai = false;
+        return;
+    }
     if (g_attente) {   // un clic annule l'attente
         g_attente = 0;
         return;
@@ -752,6 +1226,46 @@ void clic_menu(int bouton) {
         aller_onglet(z->i);
         return;
     }
+    if (z->genre == Z_SECTION) {
+        g_vue = V_CONTROLES, g_section = z->i, g_dans = false, g_sel[V_CONTROLES] = 0;
+        return;
+    }
+    if (z->genre == Z_STICK) {
+        g_c.stick_vu = z->i;
+        return;
+    }
+    if (z->genre == Z_COURBE) {   // courbe sur mesure : le point le plus proche prend la hauteur du clic
+        const int cote = z->i;
+        const float dz = settings().stick_deadzone[cote] / 100.0f, ext = settings().stick_outer[cote] / 100.0f;
+        const float t = ((x - z->a.x) / std::max(1.0f, z->b.x - z->a.x) - dz) / std::max(0.01f, ext - dz);
+        const int k = std::clamp((int)std::lround(t * 4) - 1, 0, stick::NB_POINTS - 1);
+        g_c.stick_vu = cote;
+        if (g_vue != V_COURBE) {   // l'aperçu de la page des sticks : il ouvre la page de la courbe
+            g_vue = V_COURBE, g_dans = true;
+            return;
+        }
+        const std::vector<int> lv = lignes_de(V_COURBE);
+        for (int i = 0; i < (int)lv.size(); i++)
+            if (g_lignes[lv[i]].point == k) {
+                g_sel[V_COURBE] = i;
+                changer(g_lignes[lv[i]], (int)std::lround(std::clamp((z->b.y - y) / (z->b.y - z->a.y), 0.0f, 1.0f) * 100));
+            }
+        return;
+    }
+    if (z->genre == Z_TOUCHE) {   // la touche elle-même : elle attend sa remplaçante
+        g_sel[V_CLAVIER] = z->i;
+        agir(A_VALIDER);
+        return;
+    }
+    if (g_vue == V_CONTROLES) g_dans = true;
+    if (z->genre >= Z_CASE) {
+        if (g_sel[V_CONTROLES] != z->i) g_confirme = false;
+        g_sel[V_CONTROLES] = z->i;
+        if (z->genre == Z_CASE_GAUCHE) choisir_style(-1);
+        else if (z->genre == Z_CASE_DROITE) choisir_style(1);
+        else if (z->i != controls::C_STYLE) agir(A_VALIDER);
+        return;
+    }
     if (g_sel[g_vue] != z->i) g_confirme = false;
     g_sel[g_vue] = z->i;
     switch (z->genre) {
@@ -766,9 +1280,9 @@ void clic_menu(int bouton) {
         changer(l, std::clamp((int)std::lround(k * (l.hi - l.lo) / l.pas) * l.pas + l.lo, l.lo, l.hi));
         break;
     }
-    default: {   // la ligne elle-même : une page s'ouvre, une action se fait, une touche ou un bouton attend sa réponse
-        bool valide = g_vue == V_MANETTE || g_vue == V_CLAVIER;
-        if (!valide) {
+    default: {   // la ligne elle-même : une page s'ouvre, une action se fait ; page du clavier, elle est seulement choisie
+        bool valide = g_vue == V_CLAVIER && z->i >= nb_touches();   // (la touche se change en cliquant dessus)
+        if (g_vue != V_CLAVIER) {
             const std::vector<int> lv = lignes_de(g_vue);
             valide = z->i < (int)lv.size() && g_lignes[lv[z->i]].genre >= G_PAGE;
         }
@@ -786,20 +1300,44 @@ void manette_menu() {
     const uint32_t nouveaux = e & ~g_pad_avant;
     g_pad_avant = e;
     if (nouveaux) g_pad_dernier = true;
-    if (g_attente == 1) {   // le bouton attendu (page de la manette)
+    if (g_attente == 1) {   // le bouton attendu (la manette dessinée)
         for (int i = Settings::P_SUD; i < Settings::P_NB; i++)
             if (nouveaux & bit(i)) {
-                donner_bouton(g_sel[V_MANETTE], i);
+                reassigner(controls::entree_de_case(style_dessine(), g_sel[V_CONTROLES]), i);
                 g_attente = 0;
                 g_pad_ignore |= brut;   // ce bouton n'agit pas sur le menu tant qu'il reste appuyé
                 break;
             }
         return;
     }
-    if (g_attente) return;
+    if (g_attente) {   // attente d'une touche du clavier : Retour l'annule
+        if (nouveaux & bit(entree_retour())) g_attente = 0, g_pad_ignore |= brut;
+        return;
+    }
+    if (g_essai) {   // essai : rien ne dirige ; Retour tenu une seconde en sort
+        const auto maintenant = steady_clock::now();
+        if (!(e & bit(entree_retour()))) {
+            g_essai_t = {}, g_essai_part = 0;
+            return;
+        }
+        if (g_essai_t == steady_clock::time_point{}) g_essai_t = maintenant;
+        g_essai_part = (float)duration<double>(maintenant - g_essai_t).count();
+        if (g_essai_part >= 1.0f) {
+            g_essai = false, g_essai_part = 0;
+            g_pad_ignore |= brut;
+            g_dir = -1;
+        }
+        return;
+    }
+    if (g_vue == V_CONTROLES && (nouveaux & bit(Settings::P_BACK)) && !(e & bit(Settings::P_START))) {
+        essayer();
+        return;
+    }
     // directions : la croix, ou le stick gauche au-delà de la mi-course ; tenues, elles se répètent
     constexpr int32_t T = 16384;
-    const int32_t lx = g_pad_lx.load(), ly = g_pad_ly.load();
+    // (pages des contrôles : on essaie les sticks, seule la croix dirige)
+    const bool essai = g_vue == V_COURBE || g_vue == V_CONTROLES;
+    const int32_t lx = essai ? 0 : g_pad_lx.load(), ly = essai ? 0 : g_pad_ly.load();
     int dir = -1;
     if (e & bit(Settings::P_HAUT) || ly > T) dir = 0;
     else if (e & bit(Settings::P_BAS) || ly < -T) dir = 1;
@@ -856,27 +1394,28 @@ struct Vu {   // une ligne telle qu'elle se montre
     Genre genre = G_CHOIX;
     float part = 0;         // curseur : part remplie
     bool relance = false;   // changée, vaut au prochain lancement
+    const char* demande = nullptr;   // pas changée : prévient qu'il faudra relancer (clé de texte)
     bool attend = false;    // attend une touche ou un bouton
     bool alerte = false;    // valeur en ambre (« Confirmer ? »)
+    bool eteinte = false;   // montrée, mais pas réglable pour le moment
 };
 Vu voir(int vue, int i) {
     Vu v;
-    if (vue == V_MANETTE || vue == V_CLAVIER) {
-        const bool manette = vue == V_MANETTE;
-        const int actions = manette ? Settings::PAD_NB : nb_touches();
+    if (vue == V_CLAVIER) {
         v.genre = G_ACTION;
-        if (i >= actions) {
+        if (i >= nb_touches()) {
             v.nom = T("remettre");
             v.aide = T("remettre_aide");
+            if (g_confirme && g_sel[vue] == i) v.valeur = T("confirmer"), v.alerte = true;
             return v;
         }
         v.nom = nom_bouton(i);
         v.attend = g_attente && g_sel[vue] == i;
-        if (v.attend) v.valeur = T(manette ? "attente_bouton" : "attente_touche");
-        else if (manette) v.valeur = nom_entree(settings().pad[i]);
-        else v.valeur = settings().keys[i] ? nom_combinaison(settings().keys[i]) : std::string(T("aucune_touche"));
-        v.aide = T(v.attend ? (manette ? "attente_bouton_aide" : "attente_touche_aide") : manette ? "ligne_manette_aide" : "ligne_clavier_aide");
-        if (manette && !v.attend) v.genre = G_CHOIX;   // Gauche et Droite la changent aussi
+        if (v.attend) {
+            const double reste = kAttente - std::chrono::duration<double>(std::chrono::steady_clock::now() - g_attente_t).count();
+            v.valeur = std::string(T("attente_touche")) + "  " + std::to_string(std::max(1, (int)std::ceil(reste)));
+        } else v.valeur = settings().keys[i] ? nom_combinaison(settings().keys[i]) : std::string(T("aucune_touche"));
+        v.aide = T(v.attend ? "attente_touche_aide" : "ligne_clavier_aide");
         return v;
     }
     const std::vector<int> lv = lignes_de(vue);
@@ -889,26 +1428,148 @@ Vu voir(int vue, int i) {
         v.valeur = l.texte(val);
         v.part = l.hi > l.lo ? (float)(val - l.lo) / (float)(l.hi - l.lo) : 0;
         v.relance = l.relance && val != g_depart.*l.v;
+        // souris : seul le passage à la visée du jeu, ou son abandon, attend le prochain lancement
+        if (l.v == &Choix::souris) v.relance = (val == 2) != (g_depart.souris == 2);
+        if (l.relance && !v.relance)
+            v.demande = l.v == &Choix::souris && g_depart.souris != 2 ? "demande_visee" : "demande";
+        if (g_demarrage) v.relance = false, v.demande = nullptr;   // tout vaut au lancement du jeu
     }
-    if (l.genre == G_PAGE) v.valeur = l.ouvre == V_MANETTE ? T(defaut_manette() ? "defaut" : "perso_m") : T(defaut_clavier() ? "defaut" : "perso_f");
+    if (bloquee(l)) {   // réponse d'origine : zone morte de la manette Xbox (24 % à gauche, 27 % à droite), pas de limite
+        v.eteinte = true;
+        v.genre = G_CHOIX;
+        v.valeur = pourcent(l.v == &Choix::zone_g ? 24 : l.v == &Choix::zone_d ? 27 : 100) + "  " + T("fixe");
+        v.aide = T("zones_fixes");
+    }
+    // cadence réelle avec la synchronisation par balayage
+    if ((l.v == &Choix::vsync || l.v == &Choix::hz) && g_c.vsync && scanline::refresh_hz() > 0) {
+        const double ecran = scanline::refresh_hz();
+        v.aide += std::string(" ") + T("vsync_cadence") + std::to_string((int)std::lround(ecran / scanline::divisor(g_c.hz))) +
+                  T("vsync_cadence_2") + std::to_string((int)std::lround(ecran)) + " Hz.";
+    }
+    if (l.genre == G_PAGE && l.ouvre == V_CLAVIER) v.valeur = T(defaut_clavier() ? "defaut" : "perso_f");
     if (l.genre == G_ACTION && g_confirme && g_sel[vue] == i) v.valeur = T("confirmer"), v.alerte = true;
     if (l.v == &Choix::volume && !g_volume_garde) v.aide += std::string(" ") + T("volume_partie");
     return v;
 }
 
+// le bouton e, nommé comme la manette dessinée le nomme
+std::string nom_sur_manette(int e) {
+    const int style = style_dessine();
+    if (style == controls::S_PLAYSTATION && e >= Settings::P_SUD && e <= Settings::P_NORD)
+        return T(("ps_" + std::to_string(e)).c_str());
+    const std::string t = controls::ecrit_sur_manette(style, e);
+    return t.empty() ? nom_entree(e) : t;
+}
+// ce que montre la manette dessinée
+controls::Sticks sticks_vus(int point_choisi) {
+    controls::Sticks d;
+    d.point_choisi = point_choisi;
+    const Brut b = brut();
+    auto part = [](int32_t v) { return std::clamp(v / 32767.0f, -1.0f, 1.0f); };
+    d.x[0] = part(b.lx), d.y[0] = part(b.ly), d.x[1] = part(b.rx), d.y[1] = part(b.ry);
+    const Settings& s = settings();
+    for (int i = 0; i < 2; i++) {
+        d.reponse[i] = std::clamp(s.stick_response[i], 0, 4);
+        const bool origine = !d.reponse[i];
+        d.interieure[i] = origine ? (i ? 27 : 24) : s.stick_deadzone[i];
+        d.exterieure[i] = origine ? 100 : s.stick_outer[i];
+        std::copy(s.stick_curve[i], s.stick_curve[i] + 3, d.points[i]);
+    }
+    d.vu = g_c.stick_vu;
+    d.nom[0] = T("stick_g"), d.nom[1] = T("stick_d");
+    d.titre_reponse = T("reponse");
+    d.nom_reponse = tx_courbe(d.reponse[d.vu]);
+    d.entree_sortie = T("entree_sortie");
+    return d;
+}
+controls::Gachettes gachettes_vues(int choisie) {
+    controls::Gachettes d;
+    const Brut b = brut();
+    d.course[0] = std::clamp(b.lt / 32767.0f, 0.0f, 1.0f), d.course[1] = std::clamp(b.rt / 32767.0f, 0.0f, 1.0f);
+    d.appui[0] = settings().trigger_point[0], d.appui[1] = settings().trigger_point[1];
+    d.choisie = choisie;
+    d.nom[0] = T("gachette_g"), d.nom[1] = T("gachette_d");
+    d.appuyee = T("appuyee");
+    return d;
+}
+controls::Disposition disposition() {
+    using namespace controls;
+    Disposition d;
+    const int style = style_dessine(), choix = std::clamp(settings().controller_style, 0, 3);
+    static const char* const noms[4] = {"Auto", "PlayStation", "Xbox", "Nintendo"};
+    const Brut b = brut();
+    d.style = style;
+    d.nom_style = T("style_nom");
+    d.choix_style = noms[choix];
+    if (!choix) d.choix_style += std::string(" (") + (b.famille ? noms[b.famille] : T("style_aucune")) + ")";
+    auto court = [](int a) { return a < 10 ? nom_bouton(a) : std::string(T(("c_" + std::to_string(a)).c_str())); };
+    bool montre[Settings::PAD_NB] = {};
+    for (int n = 0; n < 2 * C_PAR_COTE; n++)
+        if (const int a = action_de(entree_de_case(style, C_GAUCHE + n)); a >= 0) d.envoie[n] = court(a), montre[a] = true;
+    for (int a = 0; a < Settings::PAD_NB; a++)
+        if (!montre[a] && settings().pad[a])
+            d.aussi += (d.aussi.empty() ? std::string(T("aussi")) : std::string(", ")) + nom_entree(settings().pad[a]) + " → " + court(a);
+    d.choix = g_dans ? std::clamp(g_sel[V_CONTROLES], 0, C_NB - 1) : -1;
+    d.remettre = T(g_confirme && d.choix == C_REMETTRE ? "confirmer" : "remettre_manette");
+    d.essayer = T("essayer");
+    d.essai = g_essai;
+    d.essai_sortie = T("essai_sortie");
+    d.sortie = g_essai_part;
+    d.attente = g_attente == 1;
+    d.appuyes = g_pad.load();
+    auto stick = [](int32_t v) { return std::clamp(v / 32767.0f, -1.0f, 1.0f); };
+    d.lx = stick(b.lx), d.ly = stick(b.ly), d.rx = stick(b.rx), d.ry = stick(b.ry);
+    d.lt = stick(b.lt), d.rt = stick(b.rt);
+    return d;
+}
+// l'aide sous la page « disposition », et le genre de la case choisie (pour les invites)
+Vu voir_case() {
+    using namespace controls;
+    Vu v;
+    v.genre = G_PAGE;
+    if (!g_dans) {
+        v.genre = G_ACTION;
+        v.aide = T("sec_0_aide");
+        return v;
+    }
+    const int sel = std::clamp(g_sel[V_CONTROLES], 0, C_NB - 1);
+    if (g_essai) {
+        v.genre = G_ACTION;
+        v.aide = T("essai_aide");
+    } else if (sel == C_ESSAI) {
+        v.genre = G_ACTION;
+        v.aide = T("essayer_aide");
+    } else if (sel == C_STYLE) {
+        v.genre = G_CHOIX;
+        v.aide = T("style_aide");
+    } else if (sel == C_REMETTRE) {
+        v.aide = T("remettre_aide");
+    } else {
+        const int e = entree_de_case(style_dessine(), sel), a = action_de(e);
+        v.attend = g_attente == 1;
+        if (v.attend)
+            v.aide = (a >= 0 ? T("attend") + nom_bouton(a) : std::string(T("attend_rien"))) + T("attend_fin");
+        else
+            v.aide = nom_sur_manette(e) + (a >= 0 ? T("envoie") + nom_bouton(a) + T("envoie_suite") : std::string(T("envoie_rien")));
+    }
+    return v;
+}
+
+bool g_reglage_position = false;   // la position de la déchirure est choisie : mire sur les bords (dessiner)
 void dessiner_menu(ui::Ctx& c) {
     using namespace ui;
     const float s = c.s, w = c.w, h = c.h;
     g_zones.clear();
     c.d->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), kVoile);
     const float marge = std::max(12 * s, h * 0.03f), bord = 26 * s;
-    const float pw = std::min(w - 2 * marge, 880 * s);
+    const float pw = std::min(w - 2 * marge, 1060 * s);
     const float h_entete = 58 * s, h_onglets = 42 * s, h_ligne = 38 * s, h_aide = 100 * s, h_invites = 46 * s;
     const int n = nb_lignes(g_vue);
     // la liste garde la hauteur de la vue la plus longue des onglets (le panneau ne change pas de taille d'un onglet à
     // l'autre), moins si la fenêtre est petite ; une page plus longue défile
-    int visibles = 0;
-    for (int v = 0; v < V_NB_ONGLETS; v++) visibles = std::max(visibles, nb_lignes(v));
+    // (11 au moins : la place de la manette dessinée)
+    int visibles = 11;
+    for (int v : {(int)V_GRAPHISMES, (int)V_JEU}) visibles = std::max(visibles, nb_lignes(v));
     visibles = std::clamp(std::min(visibles, (int)((h - 2 * marge - h_entete - h_onglets - h_aide - h_invites) / h_ligne)), 3, 12);
     const float ph = h_entete + h_onglets + visibles * h_ligne + h_aide + h_invites;
     const ImVec2 a(std::floor((w - pw) * 0.5f), std::floor(std::max(marge * 0.5f, (h - ph) * 0.5f))), b(a.x + pw, a.y + ph);
@@ -930,40 +1591,39 @@ void dessiner_menu(ui::Ctx& c) {
     float x = a.x + bord;
     for (int i = 0; i < V_NB_ONGLETS; i++) {
         const char* nom = T(noms_onglets[i]);
-        const float tw = taille_de(c.f.titre, 18 * s, nom).x;
-        texte_milieu(c, c.f.titre, 18 * s, x, y + h_onglets * 0.5f, i == onglet ? kVert : kGris, nom);
-        if (i == onglet) c.d->AddRectFilled(ImVec2(x, y + h_onglets - 3 * s), ImVec2(x + tw, y + h_onglets), kVert);
-        g_zones.push_back({ImVec2(x - 12 * s, y), ImVec2(x + tw + 12 * s, y + h_onglets), Z_ONGLET, i});
-        x += tw + 34 * s;
+        char numero[4];
+        snprintf(numero, sizeof numero, "%02d", i + 1);
+        const float tw = taille_de(c.f.titre, 17 * s, nom).x, nw = taille_de(c.f.texte, 11 * s, numero).x;
+        const ImVec2 oa(x, y + 6 * s), ob(x + 12 * s + nw + 8 * s + tw + 12 * s, y + h_onglets - 6 * s);
+        const bool ici = i == onglet;
+        if (ici) c.d->AddRectFilled(oa, ob, kVert, 2 * s);
+        else c.d->AddRect(oa, ob, alpha(kVertFonce, 0.45f), 2 * s, 0, trait);
+        texte_milieu(c, c.f.texte, 11 * s, x + 12 * s, y + h_onglets * 0.5f, ici ? kEncre : kEteint, numero);
+        texte_milieu(c, c.f.titre, 17 * s, x + 12 * s + nw + 8 * s, y + h_onglets * 0.5f, ici ? kEncre : kGris, nom);
+        g_zones.push_back({oa, ob, Z_ONGLET, i});
+        x = ob.x + 8 * s;
     }
     if (g_vue >= V_NB_ONGLETS)
-        texte_milieu_droite(c, c.f.titre, 15 * s, b.x - bord, y + h_onglets * 0.5f, kVertPale, T(g_vue == V_MANETTE ? "p_manette" : "p_clavier"));
+        texte_milieu_droite(c, c.f.titre, 15 * s, b.x - bord, y + h_onglets * 0.5f, kVertPale, T(g_vue == V_COURBE ? "p_courbe" : "p_clavier"));
     y += h_onglets;
     c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
 
     // ---- lignes
     int& sel = g_sel[g_vue];
     int& defil = g_defil[g_vue];
-    sel = std::clamp(sel, 0, n - 1);
-    if (sel < defil) defil = sel;
-    if (sel >= defil + visibles) defil = sel - visibles + 1;
-    defil = std::clamp(defil, 0, std::max(0, n - visibles));
     Vu choisie;
     const float px = 18 * s;
-    for (int k = 0; k < visibles && defil + k < n; k++) {
-        const int i = defil + k;
-        const Vu v = voir(g_vue, i);
-        const bool choisi = i == sel;
-        if (choisi) choisie = v;
-        const float ya = y + k * h_ligne, yb = ya + h_ligne, ym = (ya + yb) * 0.5f;
-        g_zones.push_back({ImVec2(a.x, ya), ImVec2(b.x, yb), Z_LIGNE, i});
+    // une ligne entre xa et xb
+    auto ligne = [&](const Vu& v, int i, float xa, float xb, float ya, bool choisi) {
+        const float yb = ya + h_ligne, ym = (ya + yb) * 0.5f;
+        g_zones.push_back({ImVec2(xa, ya), ImVec2(xb, yb), Z_LIGNE, i});
         if (choisi) {
-            c.d->AddRectFilled(ImVec2(a.x + trait, ya), ImVec2(b.x - trait, yb), kFondLigne);
-            c.d->AddRectFilled(ImVec2(a.x + trait, ya), ImVec2(a.x + trait + 3 * s, yb), kVert);
+            c.d->AddRectFilled(ImVec2(xa + trait, ya), ImVec2(xb - trait, yb), kFondLigne);
+            c.d->AddRectFilled(ImVec2(xa + trait, ya), ImVec2(xa + trait + 3 * s, yb), kVert);
         }
-        texte_milieu(c, c.f.texte, px, a.x + bord, ym, choisi ? kBlanc : kTexte, v.nom.c_str());
-        const float xr = b.x - bord;
-        const ImU32 col = v.alerte || v.attend ? kAmbre : choisi ? kVert : kVertPale;
+        texte_milieu(c, c.f.texte, px, xa + bord, ym, v.eteinte ? kEteint : choisi ? kBlanc : kTexte, v.nom.c_str());
+        const float xr = xb - bord;
+        const ImU32 col = v.eteinte ? kEteint : v.alerte || v.attend ? kAmbre : choisi ? kVert : kVertPale;
         if (v.genre == G_CURSEUR) {
             const float fl = 16 * s, nombre = 64 * s, piste = 190 * s, x1 = xr - fl - nombre, x0 = x1 - piste, ep = 3 * s;
             c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x1, ym + ep), alpha(kVertFonce, 0.45f), ep);
@@ -971,13 +1631,21 @@ void dessiner_menu(ui::Ctx& c) {
             c.d->AddCircleFilled(ImVec2(x0 + piste * v.part, ym), 7 * s, choisi ? kBlanc : kVertPale);
             texte_milieu_droite(c, c.f.gras, px, xr - fl, ym, col, v.valeur.c_str());   // aligné sur les valeurs des choix
             g_zones.push_back({ImVec2(x0 - 8 * s, ya), ImVec2(x1 + 8 * s, yb), Z_CURSEUR, i});
+            if (v.relance) texte_milieu_droite(c, c.f.texte, 12 * s, x0 - 14 * s, ym, kAmbre, T("relance"));
+            else if (v.demande) texte_milieu_droite(c, c.f.texte, 12 * s, x0 - 14 * s, ym, kEteint, T(v.demande));
         } else {
-            const bool fleches = choisi && v.genre == G_CHOIX;
+            const bool fleches = choisi && v.genre == G_CHOIX && !v.eteinte;
             const float fl = 16 * s;   // place d'une flèche
-            const float place = pw * 0.52f - 2 * fl;
+            const float place = (xb - xa) * 0.52f - 2 * fl;
             const float vpx = taille_qui_tient(c.f.gras, px, 11 * s, s, place, v.valeur.c_str());
             const float tw = taille_de(c.f.gras, vpx, v.valeur.c_str()).x;
             const float tx = xr - fl - tw;
+            if (g_vue == V_CLAVIER && i < nb_touches()) {   // la touche dans sa case : c'est elle qu'on clique pour la changer
+                const ImVec2 ka(tx - 12 * s, ya + 5 * s), kb(xr + 8 * s, yb - 5 * s);
+                c.d->AddRectFilled(ka, kb, v.attend ? rvb(0xF2C14E, 36) : rvb(0x0FA14A, 14), 4 * s);
+                c.d->AddRect(ka, kb, v.attend ? kAmbre : choisi ? kVert : kTrait, 4 * s, 0, trait);
+                g_zones.push_back({ka, kb, Z_TOUCHE, i});
+            }
             texte_milieu(c, c.f.gras, vpx, tx, ym, col, v.valeur.c_str());
             if (fleches) {
                 triangle(c, ImVec2(xr - 5 * s, ym), 10 * s, 1, kVert);
@@ -988,17 +1656,93 @@ void dessiner_menu(ui::Ctx& c) {
             if (v.genre == G_CHOIX) {   // moitié gauche : la valeur d'avant ; moitié droite : la suivante
                 const float xm = tx + tw * 0.5f;
                 g_zones.push_back({ImVec2(tx - fl - 8 * s, ya), ImVec2(xm, yb), Z_GAUCHE, i});
-                g_zones.push_back({ImVec2(xm, ya), ImVec2(b.x, yb), Z_DROITE, i});
+                g_zones.push_back({ImVec2(xm, ya), ImVec2(xb, yb), Z_DROITE, i});
             }
             if (v.relance) texte_milieu_droite(c, c.f.texte, 12 * s, tx - fl - 14 * s, ym, kAmbre, T("relance"));
+            else if (v.demande) texte_milieu_droite(c, c.f.texte, 12 * s, tx - fl - 14 * s, ym, kEteint, T(v.demande));
         }
-    }
-    if (n > visibles) {   // ascenseur
-        const float piste = visibles * h_ligne, hb = piste * visibles / n, yb0 = y + piste * defil / n;
-        c.d->AddRectFilled(ImVec2(b.x - 5 * s, yb0 + 2 * s), ImVec2(b.x - 2 * s, yb0 + hb - 2 * s), alpha(kVert, 0.55f), 2 * s);
+    };
+    if (g_vue == V_CONTROLES) {   // la liste des sections à gauche, la page de la section à droite
+        const float lg_liste = std::min(168 * s, pw * 0.18f), h_sec = 52 * s;
+        const float x1 = a.x + lg_liste, y1 = y + visibles * h_ligne;
+        static const char* const codes[SEC_NB] = {"CT.01", "LS.02", "TR.03", "VB.04", "KB.05"};
+        for (int i = 0; i < SEC_NB; i++) {
+            const ImVec2 sa(a.x + 10 * s, y + 10 * s + i * (h_sec + 6 * s)), sb(x1 - 10 * s, sa.y + h_sec);
+            const bool ici = i == g_section, main_ = ici && !g_dans;
+            if (main_) c.d->AddRectFilled(sa, sb, kVert, 2 * s);
+            else if (ici) c.d->AddRectFilled(sa, sb, kFondLigne, 2 * s), c.d->AddRectFilled(sa, ImVec2(sa.x + 3 * s, sb.y), kVert);
+            char cle[8];
+            snprintf(cle, sizeof cle, "sec_%d", i);
+            const float lw = sb.x - sa.x - 20 * s;
+            const float npx = taille_qui_tient(c.f.titre, 16 * s, 9 * s, s, lw, T(cle));
+            texte_milieu(c, c.f.texte, 10 * s, sa.x + 12 * s, sa.y + 15 * s, main_ ? kEncre : kEteint, codes[i]);
+            texte_milieu(c, c.f.titre, npx, sa.x + 12 * s, sa.y + 34 * s, main_ ? kEncre : ici ? kVert : kGris, T(cle));
+            g_zones.push_back({sa, sb, Z_SECTION, i});
+        }
+        c.d->AddLine(ImVec2(x1, y), ImVec2(x1, y1), kTrait, trait);
+        if (g_section == SEC_DISPOSITION) {
+            controls::dessiner_disposition(c, ImVec2(x1 + trait, y), ImVec2(b.x - trait, y1), disposition(), g_zones);
+            choisie = voir_case();
+        } else {
+            const std::vector<int> lv = lignes_de(V_CONTROLES);
+            sel = std::clamp(sel, 0, std::max(0, (int)lv.size() - 1));
+            // sticks et gâchettes : le tracé en haut, les lignes en bas
+            const bool trace = g_section == SEC_STICKS || g_section == SEC_GACHETTES;
+            const float y_lignes = trace ? y1 - (int)lv.size() * h_ligne - 6 * s : y + 10 * s;
+            if (g_section == SEC_STICKS)
+                controls::dessiner_sticks(c, ImVec2(x1 + trait, y), ImVec2(b.x - trait, y_lignes), sticks_vus(-1), g_zones);
+            if (g_section == SEC_GACHETTES)
+                controls::dessiner_gachettes(c, ImVec2(x1 + trait, y), ImVec2(b.x - trait, y_lignes),
+                                             gachettes_vues(g_dans && sel < 2 ? sel : -1));
+            for (int i = 0; i < (int)lv.size(); i++) {
+                const Vu v = voir(V_CONTROLES, i);
+                const bool choisi = g_dans && i == sel;
+                if (choisi) choisie = v;
+                ligne(v, i, x1, b.x, y_lignes + i * h_ligne, choisi);
+            }
+            if (!g_dans) {
+                char cle[16];
+                snprintf(cle, sizeof cle, "sec_%d_aide", g_section);
+                choisie = Vu();
+                choisie.genre = G_ACTION;
+                choisie.aide = T(cle);
+            }
+        }
+    } else if (g_vue == V_COURBE) {   // le stick et sa courbe en grand, les trois points en bas
+        const std::vector<int> lv = lignes_de(V_COURBE);
+        sel = std::clamp(sel, 0, std::max(0, n - 1));
+        const float y_lignes = y + (visibles - (int)lv.size()) * h_ligne - 6 * s;
+        controls::dessiner_courbe(c, ImVec2(a.x, y), ImVec2(b.x, y_lignes),
+                                  sticks_vus(sel < (int)lv.size() ? g_lignes[lv[sel]].point : -1), g_zones);
+        for (int i = 0; i < (int)lv.size(); i++) {
+            const Vu v = voir(V_COURBE, i);
+            if (i == sel) choisie = v;
+            ligne(v, i, a.x, b.x, y_lignes + i * h_ligne, i == sel);
+        }
+    } else {
+        sel = std::clamp(sel, 0, n - 1);
+        if (sel < defil) defil = sel;
+        if (sel >= defil + visibles) defil = sel - visibles + 1;
+        defil = std::clamp(defil, 0, std::max(0, n - visibles));
+        for (int k = 0; k < visibles && defil + k < n; k++) {
+            const int i = defil + k;
+            const Vu v = voir(g_vue, i);
+            const bool choisi = i == sel;
+            if (choisi) choisie = v;
+            ligne(v, i, a.x, b.x, y + k * h_ligne, choisi);
+        }
+        if (n > visibles) {   // ascenseur
+            const float piste = visibles * h_ligne, hb = piste * visibles / n, yb0 = y + piste * defil / n;
+            c.d->AddRectFilled(ImVec2(b.x - 5 * s, yb0 + 2 * s), ImVec2(b.x - 2 * s, yb0 + hb - 2 * s), alpha(kVert, 0.55f), 2 * s);
+        }
     }
     y += visibles * h_ligne;
     c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
+
+    {
+        const std::vector<int> lv = lignes_de(V_GRAPHISMES);
+        g_reglage_position = g_vue == V_GRAPHISMES && sel >= 0 && sel < (int)lv.size() && g_lignes[lv[sel]].v == &Choix::position;
+    }
 
     // ---- aide de la ligne choisie, puis ce qui est en service ou ce qui attend le prochain lancement
     {
@@ -1008,10 +1752,21 @@ void dessiner_menu(ui::Ctx& c) {
         ImU32 note_col = kGris;
         if (choisie.relance) {
             note = T("relance_note"), note_col = kAmbre;
+        } else if (g_vue == V_CLAVIER && g_echange >= 0 && g_sel[V_CLAVIER] == g_echange_pour) {
+            const unsigned t = settings().keys[g_echange];
+            note = std::string(T("echange")) + nom_bouton(g_echange) + T("echange_suite") +
+                   (t ? nom_combinaison(t) : std::string(T("aucune_touche"))) + ".";
+            note_col = kAmbre;
+        } else if (g_demarrage && g_vue < V_NB_ONGLETS && !(g_vue == V_CONTROLES && g_dans)) {
+            note = T("dem_note");
+        } else if (g_vue == V_CONTROLES && g_section == SEC_DISPOSITION && g_dans && g_pad_dernier && !g_essai) {
+            note = T("disposition_croix");
         } else if (g_vue == V_GRAPHISMES) {
             const std::string t = hote::technique(), carte = hote::carte();
             if (!t.empty()) note = T("en_service") + t;
             if (!carte.empty()) note += (note.empty() ? "" : "   ·   ") + std::string(T("carte_service")) + carte;
+        } else if (g_vue == V_COURBE || (g_vue == V_CONTROLES && g_section == SEC_STICKS && g_dans)) {
+            note = T("sticks_essai");
         } else if (g_vue == V_JEU) {
             note = T("tourne");
         }
@@ -1034,15 +1789,19 @@ void dessiner_menu(ui::Ctx& c) {
         const char* entree = T("t_entree");
         const char* echap = T("t_echap");
         const bool page = g_vue >= V_NB_ONGLETS;
+        const bool dans = g_vue == V_CONTROLES && g_dans;
         std::vector<Invite> v;
-        if (g_attente) {
+        static std::string partage;   // le nom du bouton d'essai sur la manette dessinée
+        partage = controls::ecrit_sur_manette(style_dessine(), Settings::P_BACK);
+        if (g_attente || g_essai) {
             v.push_back({kTouche_, T("i_retour"), echap});
         } else {
+            if (g_pad_dernier && g_vue == V_CONTROLES && !partage.empty()) v.push_back({kTouche_, T("i_essayer"), partage.c_str()});
             v.push_back({kHautBas, T("i_choisir")});
             if (choisie.genre == G_CHOIX || choisie.genre == G_CURSEUR) v.push_back({kGaucheDroite, T("i_changer")});
-            if (choisie.genre >= G_PAGE || page) v.push_back({kValider, T("i_valider"), entree});
+            if (choisie.genre >= G_PAGE || g_vue == V_CLAVIER) v.push_back({kValider, T("i_valider"), entree});
             if (!page) v.push_back({kOnglets, T("i_onglet")});
-            v.push_back({kRetour, T(page ? "i_retour" : "i_fermer"), echap});
+            v.push_back({kRetour, T(page || dans ? "i_retour" : "i_fermer"), echap});
         }
         float ipx = 15 * s;
         const float place = pw - 2 * bord;
@@ -1056,10 +1815,12 @@ void dessiner_menu(ui::Ctx& c) {
     if (hote::souris(&mx, &my) && (std::fabs(mx - g_souris_x) > 1 || std::fabs(my - g_souris_y) > 1)) {
         const bool premier = g_souris_x < 0;
         g_souris_x = mx, g_souris_y = my;
-        if (!premier && !g_attente) {
+        if (!premier && !g_attente && !g_essai) {
             for (const Zone& z : g_zones)
-                if (z.genre == Z_LIGNE && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y && sel != z.i) {
+                if ((z.genre == Z_LIGNE || z.genre == Z_CASE) && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y &&
+                    (sel != z.i || (g_vue == V_CONTROLES && !g_dans))) {
                     sel = z.i;
+                    if (g_vue == V_CONTROLES) g_dans = true;
                     g_confirme = false;
                     g_pad_dernier = false;
                 }
@@ -1116,7 +1877,7 @@ bool touche(unsigned tv, unsigned scancode, bool repetee) {
         }
         return true;
     }
-    if (!ouvert) return false;
+    if (!ouvert && !g_demarrage.load()) return false;
     std::lock_guard<std::mutex> lk(g_ev_mx);
     Ev e{Ev::TOUCHE};
     e.tv = tv, e.sc = scancode, e.repetee = repetee;
@@ -1131,7 +1892,7 @@ void molette(int crans) {
     g_evs.push_back(e);
 }
 void clic(int bouton) {
-    if (!g_ouvert.load()) return;
+    if (!g_ouvert.load() && !g_demarrage.load()) return;
     std::lock_guard<std::mutex> lk(g_ev_mx);
     Ev e{Ev::CLIC};
     e.n = bouton;
@@ -1143,15 +1904,113 @@ void manette(uint32_t entrees, int32_t lx, int32_t ly) {
     g_pad_lx.store(lx, std::memory_order_relaxed);
     g_pad_ly.store(ly, std::memory_order_relaxed);
 }
+void manette_brut(const Brut& b) {
+    std::lock_guard<std::mutex> lk(g_brut_mx);
+    g_brut = b;
+}
 bool masquer(bool neutre) {
-    if (g_ouvert.load(std::memory_order_relaxed)) return true;
+    if (g_ouvert.load(std::memory_order_relaxed) || g_demarrage.load(std::memory_order_relaxed)) return true;
     if (g_relache.load(std::memory_order_relaxed)) {
         if (!neutre) return true;
         g_relache = false;
     }
     return false;
 }
-bool ouvert() { return g_ouvert.load(std::memory_order_relaxed); }
+bool ouvert() { return g_ouvert.load(std::memory_order_relaxed) || g_demarrage.load(std::memory_order_relaxed); }
+void demarrage_ouvrir() {
+    g_dem_sel = 0, g_dem_reponse = 0;
+    g_dem_avant = g_pad.load();
+    g_demarrage = true;
+}
+int demarrage_reponse() { return g_dem_reponse.load(); }
+
+// ---- écran de démarrage ----
+constexpr int kDemLignes = 4;   // Jouer, Réglages, Montrer cet écran, Quitter
+void demarrage_valider() {
+    if (g_dem_sel == 0) g_dem_reponse = 1;
+    else if (g_dem_sel == 1) ouvrir();
+    else if (g_dem_sel == 2) {
+        g_c.demarrage = !g_c.demarrage;
+        ap_demarrage(g_c.demarrage);
+        g_cles.insert("start_screen");
+        enregistrer();
+    } else g_dem_reponse = 2;
+}
+void demarrage_entrees(const std::vector<Ev>& evs) {
+    auto aller = [](int d) { g_dem_sel = (g_dem_sel + d + kDemLignes) % kDemLignes; };
+    for (const Ev& e : evs) {
+        if (e.type == Ev::TOUCHE) {
+            g_pad_dernier = false;
+            if (e.tv == TV_HAUT) aller(-1);
+            else if (e.tv == TV_BAS || e.tv == TV_TAB) aller(1);
+            else if ((e.tv == TV_ENTREE || e.tv == TV_ESPACE) && !e.repetee) demarrage_valider();
+            else if ((e.tv == TV_GAUCHE || e.tv == TV_DROITE) && g_dem_sel == 2 && !e.repetee) demarrage_valider();
+        } else if (e.type == Ev::CLIC && e.n == 0) {
+            float x, y;
+            if (!hote::souris(&x, &y)) continue;
+            for (const Zone& z : g_zones)
+                if (x >= z.a.x && x < z.b.x && y >= z.a.y && y < z.b.y) {
+                    g_dem_sel = z.i;
+                    demarrage_valider();
+                    break;
+                }
+        }
+        if (g_ouvert || g_dem_reponse) return;
+    }
+    const uint32_t brut = g_pad.load(), nouveaux = brut & ~g_dem_avant;
+    g_dem_avant = brut;
+    static int dir_avant = 0;
+    const int32_t ly = g_pad_ly.load();
+    const int dir = brut & bit(Settings::P_HAUT) || ly > 16384 ? -1 : brut & bit(Settings::P_BAS) || ly < -16384 ? 1 : 0;
+    if (dir && dir != dir_avant) aller(dir), g_pad_dernier = true;
+    dir_avant = dir;
+    if (nouveaux & bit(Settings::P_START)) g_pad_dernier = true, g_dem_reponse = 1;
+    else if (nouveaux & bit(entree_valider())) g_pad_dernier = true, demarrage_valider();
+}
+void dessiner_demarrage(ui::Ctx& c) {
+    using namespace ui;
+    const float s = c.s, bord = 26 * s, h_entete = 72 * s, h_ligne = 52 * s, h_aide = 108 * s;
+    const float pw = std::min(c.w - 24 * s, 560 * s), ph = h_entete + kDemLignes * h_ligne + h_aide;
+    const ImVec2 a(std::floor((c.w - pw) * 0.5f), std::floor((c.h - ph) * 0.5f)), b(a.x + pw, a.y + ph);
+    const float trait = std::max(1.0f, s);
+    // la souris choisit la ligne quand elle bouge
+    float mx, my;
+    if (hote::souris(&mx, &my) && (std::fabs(mx - g_souris_x) > 1 || std::fabs(my - g_souris_y) > 1)) {
+        const bool premier = g_souris_x < 0;
+        g_souris_x = mx, g_souris_y = my;
+        for (const Zone& z : g_zones)
+            if (!premier && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y) g_dem_sel = z.i;
+    }
+    g_zones.clear();
+    c.d->AddRectFilled(a, b, kFond, 5 * s);
+    c.d->AddRect(a, b, kTrait, 5 * s, 0, trait);
+    texte_milieu(c, c.f.titre, 32 * s, a.x + bord, a.y + h_entete * 0.5f, kVert, T("dem_titre"));
+    float y = a.y + h_entete;
+    c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
+    static const char* const noms[kDemLignes] = {"dem_jouer", "dem_reglages", "dem_montrer", "dem_quitter"};
+    for (int i = 0; i < kDemLignes; i++, y += h_ligne) {
+        const bool ici = i == g_dem_sel;
+        if (ici) {
+            c.d->AddRectFilled(ImVec2(a.x + trait, y), ImVec2(b.x - trait, y + h_ligne), kFondLigne);
+            c.d->AddRectFilled(ImVec2(a.x + trait, y), ImVec2(a.x + trait + 3 * s, y + h_ligne), kVert);
+        }
+        texte_milieu(c, c.f.titre, (i ? 20 : 26) * s, a.x + bord, y + h_ligne * 0.5f, ici ? kBlanc : kTexte, T(noms[i]));
+        if (i == 2)
+            texte_milieu_droite(c, c.f.gras, 18 * s, b.x - bord, y + h_ligne * 0.5f, ici ? kVert : kVertPale,
+                                tx_oui_non(g_c.demarrage).c_str());
+        g_zones.push_back({ImVec2(a.x, y), ImVec2(b.x, y + h_ligne), Z_LIGNE, i});
+    }
+    c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
+    paragraphe(c, c.f.texte, 15 * s, ImVec2(a.x + bord, y + 14 * s), kGris, T((std::string(noms[g_dem_sel]) + "_aide").c_str()),
+               pw - 2 * bord);
+    // les boutons : choisir, valider, et à la manette Start qui lance le jeu tout de suite
+    static std::string start;
+    start = controls::ecrit_sur_manette(style_dessine(), Settings::P_START);
+    std::vector<Invite> v = {{kHautBas, T("i_choisir")}, {kValider, T("i_valider"), T("t_entree")}};
+    if (c.pad && !start.empty()) v.insert(v.begin(), {kTouche_, T("dem_jouer"), start.c_str()});
+    const float ipx = 15 * s, iw = invites(c, ImVec2(0, 0), v.data(), (int)v.size(), ipx, false);
+    invites(c, ImVec2(b.x - bord - iw, b.y - ipx - 24 * s), v.data(), (int)v.size(), ipx, true);
+}
 
 bool a_dessiner() {
     if (!g_pret) init();
@@ -1171,6 +2030,14 @@ bool a_dessiner() {
     // (pendant l'attente d'un bouton, le bouton central et Back + Start sont des réponses, pas la fermeture)
     bool bascule = bascule_manette() && !(g_ouvert && g_attente);
     if (bascule) g_pad_dernier = true;
+    if (g_demarrage && !g_ouvert) {   // écran de démarrage : F1 ouvre les réglages comme « Réglages »
+        for (const Ev& e : evs)
+            if (e.type == Ev::BASCULE) bascule = true;
+        if (bascule) ouvrir();
+        else demarrage_entrees(evs);
+        return true;
+    }
+    if (g_demarrage) g_dem_avant = g_pad.load();
     for (const Ev& e : evs) {
         if (e.type == Ev::BASCULE) {
             bascule = true;
@@ -1181,12 +2048,15 @@ bool a_dessiner() {
             touche_menu(e);
         } else if (e.type == Ev::CLIC) {
             clic_menu(e.n);
-        } else if (e.type == Ev::MOLETTE && !g_attente) {   // la molette fait défiler les lignes
+        } else if (e.type == Ev::MOLETTE && !g_attente && !g_essai) {   // la molette fait défiler les lignes
             const int n = nb_lignes(g_vue);
-            g_sel[g_vue] = std::clamp(g_sel[g_vue] - e.n, 0, n - 1);
+            if (g_vue == V_CONTROLES && !g_dans) g_section = std::clamp(g_section - e.n, 0, SEC_NB - 1);
+            else if (n) g_sel[g_vue] = std::clamp(g_sel[g_vue] - e.n, 0, n - 1);
             g_confirme = false;
         }
     }
+    if (g_attente == 2 && std::chrono::duration<double>(std::chrono::steady_clock::now() - g_attente_t).count() > kAttente)
+        g_attente = 0;   // personne n'a répondu : la touche reste
     if (bascule) {
         if (g_ouvert) fermer();
         else ouvrir();
@@ -1205,7 +2075,15 @@ void dessiner(float w, float h) {
     c.point_retour = point(entree_retour());
     if (settings().show_fps) dessiner_compteur(c);
     if (g_ouvert) dessiner_menu(c);
+    else if (g_demarrage) dessiner_demarrage(c);
     else if (rappel_visible()) dessiner_rappel(c);
+    if (g_ouvert && g_reglage_position) {   // mire de la position de la déchirure : une couleur par image
+        static unsigned n = 0;
+        const ImU32 col = ++n & 1 ? ui::rvb(0x3DFF86) : ui::rvb(0x0A5A2C);
+        const float l = std::floor(26 * c.s);
+        c.d->AddRectFilled(ImVec2(0, 0), ImVec2(l, h), col);
+        c.d->AddRectFilled(ImVec2(w - l, 0), ImVec2(w, h), col);
+    }
 }
 
 }  // namespace menu

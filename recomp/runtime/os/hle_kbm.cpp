@@ -26,12 +26,16 @@
 // Windows est caché et retenu dans l'image du jeu : en plein écran dès que la fenêtre est active, en fenêtré après un
 // clic dans l'image (la barre de titre reste à portée pour déplacer ou redimensionner la fenêtre). La touche
 // mouse_release (F9 par défaut), Alt+Tab, la touche Windows ou la fermeture du jeu le rendent ; un clic dans l'image le
-// reprend (ce clic n'appuie sur rien dans le jeu). Capture écrite pour Windows : ailleurs, le mode reste coupé
-// (settings.cpp).
+// reprend (ce clic n'appuie sur rien dans le jeu). macOS : mêmes règles, avec la souris relative de SDL3 (Cmd+Tab
+// rend aussi le curseur). Ailleurs, le mode reste coupé (settings.cpp).
 #include "gfx.h"
 #include "menu.h"
 #include "settings.h"
 #include "svc_util.h"
+#ifdef __APPLE__
+#include "scancodes.h"
+#include <SDL3/SDL.h>
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -47,6 +51,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -372,9 +377,166 @@ bool kbm_wndproc(void* hwnd, unsigned msg, uintptr_t wp, intptr_t lp, intptr_t* 
     }
     return false;
 }
+bool kbm_stick(float*, float*) { return false; }
+#elif defined(__APPLE__)
+// ---------------------------------------------------------------- macOS : souris relative de SDL3 (present.cpp)
+// Tout se passe sur le fil principal (celui des événements de SDL), sauf kbm_mouse_buttons (input.cpp) et kbm_release.
+namespace {
+std::atomic<uint32_t> g_boutons{0};   // boutons tenus depuis la capture (bits Settings::M_GAUCHE…)
+bool g_rendu = false;                 // rendu par mouse_release : pas de reprise sans un clic dans l'image
+bool g_relative = false;              // SDL retient la souris
+float g_frac_x = 0, g_frac_y = 0, g_frac_molette = 0;
+
+// la souris sert au jeu : visée à la souris du jeu (mouse_keyboard) ou pilotage (mouse_steer)
+bool souris_prise() { return settings().mouse_keyboard || settings().mouse_steer; }
+bool pilotage() { return settings().mouse_steer && !settings().mouse_keyboard; }
+
+void capture(SDL_Window* w, bool on, const char* pourquoi) {
+    if (on == g_relative && on == g_captured.load()) return;
+    if (!SDL_SetWindowRelativeMouseMode(w, on) && on) {
+        static bool dit = false;   // une fois : kbm_sdl_tour réessaie à chaque tour
+        if (!dit) HLOG("input", "mouse: SDL_SetWindowRelativeMouseMode failed: %s", SDL_GetError());
+        dit = true;
+        return;
+    }
+    g_relative = on;
+    g_captured = on;
+    if (on) g_rendu = false;
+    g_boutons = 0;
+    g_dx = 0, g_dy = 0;   // rien de ce qui s'est passé hors capture
+    g_frac_x = g_frac_y = g_frac_molette = 0;
+    HLOG("input", "mouse %s (%s)", on ? "captured by the game window" : "released", pourquoi);
+}
+
+int bit_sdl(uint8_t b) {
+    switch (b) {
+    case SDL_BUTTON_LEFT: return Settings::M_GAUCHE;
+    case SDL_BUTTON_RIGHT: return Settings::M_DROIT;
+    case SDL_BUTTON_MIDDLE: return Settings::M_MILIEU;
+    case SDL_BUTTON_X1: return Settings::M_ARRIERE;
+    case SDL_BUTTON_X2: return Settings::M_AVANT;
+    }
+    return -1;
+}
+}  // namespace
+
+// Après chaque tour d'événements : en plein écran, la souris est prise dès que la fenêtre est active ; elle est rendue
+// au menu en jeu, quand la fenêtre perd le focus et au passage en fenêtré
+void kbm_sdl_tour(SDL_Window* w, bool plein_ecran) {
+    if (!w) return;
+    if (!souris_prise()) {   // coupé depuis le menu : le curseur est rendu
+        if (g_relative) capture(w, false, "mouse turned off");
+        return;
+    }
+    static bool etait_plein = false;
+    const bool focus = gfx_window_focused(), au_menu = menu::ouvert();
+    if (g_relative && au_menu) capture(w, false, "in-game menu");
+    else if (g_relative && !focus) capture(w, false, "focus lost");
+    else if (g_relative && etait_plein && !plein_ecran) capture(w, false, "window mode");
+    else if (!g_relative && !g_rendu && plein_ecran && focus && !au_menu) capture(w, true, "borderless window active");
+    etait_plein = plein_ecran;
+}
+
+void kbm_sdl_event(SDL_Window* w, const SDL_Event& e) {
+    if (!souris_prise() || !w) return;
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        if (g_relative) {
+            g_frac_x += e.motion.xrel, g_frac_y += e.motion.yrel;
+            const float x = std::trunc(g_frac_x), y = std::trunc(g_frac_y);
+            g_frac_x -= x, g_frac_y -= y;
+            g_dx += (int64_t)x, g_dy += (int64_t)y;
+        }
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        const int b = bit_sdl(e.button.button);
+        // clic dans l'image : la souris est reprise, ce clic n'appuie sur rien dans le jeu (au menu : il est pour lui)
+        if (!g_relative) {
+            if (!menu::ouvert()) capture(w, true, "click in the game");
+        } else if (b >= 0) {
+            g_boutons |= 1u << b;
+        }
+        break;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (const int b = bit_sdl(e.button.button); b >= 0) g_boutons &= ~(1u << b);
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (g_relative) {   // crans entiers, remis à zéro quand le sens change
+            const float d = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+            if (d != 0 && (g_frac_molette > 0) != (d > 0)) g_frac_molette = 0;
+            g_frac_molette += d;
+            const int n = (int)g_frac_molette;
+            if (n) {
+                molette_cran(n > 0 ? 0 : 1, std::abs(n));
+                g_frac_molette -= (float)n;
+            }
+        }
+        break;
+    case SDL_EVENT_KEY_DOWN: {   // mouse_release : la souris est rendue (un clic dans l'image la reprend)
+        const unsigned t = settings().mouse_release;
+        if (g_relative && t && !e.key.repeat && scancodes::depuis_sdl((int)e.key.scancode) == (t & 0xFFFF) &&
+            ((t & Settings::MODIF_MASK) & ~host_modifiers_held()) == 0) {
+            capture(w, false, "release key");
+            g_rendu = true;
+        }
+        break;
+    }
+    default: break;
+    }
+}
+
+uint32_t kbm_mouse_buttons() {
+    if (!souris_prise() || !g_captured.load() || !gfx_window_focused()) return 0;
+    uint32_t b = g_boutons.load();
+    if (molette_appui(0)) b |= 1u << Settings::M_MOLETTE_HAUT;
+    if (molette_appui(1)) b |= 1u << Settings::M_MOLETTE_BAS;
+    return b;
+}
+// Stick virtuel : les déplacements de la souris le poussent (course entière : 250 points à 100 %), borné au cercle, et
+// il revient au centre selon mouse_steer_center (constante de temps 0,6 s ou 0,22 s). Souris menée d'un mouvement
+// régulier, il se tient donc en proportion de sa vitesse.
+bool kbm_stick(float* x, float* y) {
+    static std::mutex m;
+    static double px = 0, py = 0;
+    static std::chrono::steady_clock::time_point avant;
+    std::lock_guard<std::mutex> lk(m);
+    const auto t = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(t - avant).count();
+    avant = t;
+    // RECOMP_MOUSE_SCRIPT=dx,dy : vitesse imposée en points par seconde (essais sans fenêtre)
+    static const char* const essai = getenv("RECOMP_MOUSE_SCRIPT");
+    const bool pris = essai || (g_captured.load() && gfx_window_focused());
+    if (!pilotage() || !pris || dt > 0.5) {   // pas pris, ou longue pause (chargement) : au centre
+        px = py = 0;
+        if (pilotage()) g_dx = 0, g_dy = 0;
+        return false;
+    }
+    double dx = (double)g_dx.exchange(0), dy = (double)g_dy.exchange(0);
+    if (essai) {
+        double vx = 0, vy = 0;
+        if (sscanf(essai, "%lf,%lf", &vx, &vy) == 2) dx = vx * dt, dy = vy * dt;
+    }
+    const int centre = settings().mouse_steer_center;
+    if (centre) {
+        const double k = std::exp(-dt / (centre == 2 ? 0.22 : 0.6));
+        px *= k, py *= k;
+    }
+    const double course = 250.0 * 100.0 / std::max(10, settings().mouse_speed);
+    px += dx / course, py -= dy / course;   // souris vers le haut : stick vers le haut
+    const double n = std::hypot(px, py);
+    if (n > 1) px /= n, py /= n;
+    *x = (float)px, *y = (float)py;
+    return true;
+}
+// fin du processus : macOS rend le curseur de lui-même
+void kbm_release() { g_captured = false; }
+void kbm_window_created(void*) {}
+bool kbm_wndproc(void*, unsigned, uintptr_t, intptr_t, intptr_t*) { return false; }
 #else
-// ailleurs que sous Windows : pas de capture de la souris (le mode est coupé, settings.cpp)
+// ailleurs que sous Windows et macOS : pas de capture de la souris (le mode est coupé, settings.cpp)
 uint32_t kbm_mouse_buttons() { return 0; }
+bool kbm_stick(float*, float*) { return false; }
 void kbm_release() {}
 void kbm_window_created(void*) {}
 bool kbm_wndproc(void*, unsigned, uintptr_t, intptr_t, intptr_t*) { return false; }

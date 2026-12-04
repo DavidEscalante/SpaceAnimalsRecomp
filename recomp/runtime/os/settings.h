@@ -129,6 +129,12 @@ struct Settings {
     // Cadence régulière (2026-11-19, issue n° 41) : chaque image est montrée à l'instant de son vblank virtuel, comme
     // dans la file d'affichage de la console, au lieu de l'être dès qu'elle est prête (nvn_gpu.cpp, Item::Present).
     bool frame_pacing = true;
+    // macOS, expérimental (scanline.h) : vsync = scanline cale l'inversion d'image sur un point du balayage de l'écran,
+    // réglé par scanline_position (0 à 99 % d'un balayage) ; la cadence devient une fraction entière de celle de l'écran.
+    bool scanline_sync = false;
+    // macOS : écran « Jouer / Réglages » avant de lancer le jeu (host_main.cpp)
+    bool start_screen = true;
+    int scanline_position = 0;
     // Brouillard volumétrique du moteur (volumetric_fog, 2026-11-15) : false coupe render.volumetric_fog_enabled et sa
     // variante portable (recomp_cvars, svc_fs.cpp). Son calcul (volumetric_fog_light.comp) prend 25 ms par image sur
     // le Steam Deck, 82 % du GPU dans la cinématique du prologue ; coupé, celle-ci passe de 13-22 à 55-60 img/s.
@@ -157,6 +163,14 @@ struct Settings {
     // appui bref par cran). Par défaut R et ZR, les deux boutons sous les doigts du Joy-Con 2 tenu en souris.
     enum { M_GAUCHE, M_DROIT, M_MILIEU, M_ARRIERE, M_AVANT, M_MOLETTE_HAUT, M_MOLETTE_BAS, M_NB };
     int8_t mouse_buttons[M_NB] = {K_R, K_ZR, K_RSTICK, -1, -1, -1, -1};
+    // Souris qui pilote (mouse_steer, macOS) : la manette reste une manette Pro, et les mouvements de la souris poussent
+    // un stick gauche virtuel (hle_kbm.cpp, kbm_stick). Sans effet avec mouse_keyboard (visée à la souris du jeu).
+    // mouse_steer_center : retour du stick au centre, 0 aucun, 1 doux, 2 vif. steer_left… : action de chaque entrée de
+    // la souris dans ce mode (comme mouse_buttons) ; par défaut A (tir), Y (bombe), − (vue), B (frein), X (accélération),
+    // croix haut (looping) et bas (demi-tour). Maj gauche et Espace, si aucune action ne les a : accélération et frein.
+    bool mouse_steer = false;
+    int mouse_steer_center = 1;
+    int8_t steer_buttons[M_NB] = {K_A, K_Y, K_MINUS, K_B, K_X, K_UP, K_DOWN};
     // touche qui rend le curseur de Windows (scancode et modificateurs, comme keys ; 0 : aucune) ; un clic dans l'image
     // le reprend. F9 par défaut.
     unsigned mouse_release = 0x43;
@@ -164,6 +178,25 @@ struct Settings {
     // 2 moyen, 3 grand : sur un téléviseur, de loin).
     bool show_fps = false;
     int menu_size = 2;
+    // Manette dessinée à l'écran des contrôles du menu : 0 auto (celle détectée), 1 PlayStation, 2 Xbox, 3 Nintendo
+    // (controller_style). Ne change que le dessin : ce que font les boutons reste donné par pad_….
+    int controller_style = 0;
+    // Icônes des boutons dans les invites du jeu (prompt_icons) : true = celles de la manette du joueur (PlayStation ou
+    // Xbox, d'après controller_style ou la manette détectée) et de ses pad_… (prompt_icons.cpp) ; false = celles du jeu.
+#ifdef __APPLE__
+    bool prompt_icons = true;
+#else
+    bool prompt_icons = false;
+#endif
+    // Sticks (left_stick_… et right_stick_…, indice 0 gauche, 1 droit) : réponse (stick_response.h : 0 d'origine, 1 précise,
+    // 2 linéaire, 3 vive, 4 sur mesure), zone morte et limite extérieure en % de la course (sans effet avec la réponse d'origine).
+    int stick_response[2] = {0, 0};
+    int stick_deadzone[2] = {10, 10};   // 0 à 40
+    int stick_outer[2] = {95, 95};      // 60 à 100
+    // courbe sur mesure (left_stick_curve, right_stick_curve) : sortie en % à 25, 50 et 75 % de la course, croissante
+    int stick_curve[2][3] = {{25, 50, 75}, {25, 50, 75}};
+    // Point d'appui des gâchettes en % de la course (left_trigger_point, right_trigger_point), 5 à 95 : au-delà, ZL ou ZR
+    int trigger_point[2] = {24, 24};
     std::string file;                // fichier de réglages utilisé
 };
 
@@ -184,6 +217,10 @@ inline const char* const PAD_ENTREES[Settings::P_NB] = {
 inline const char* const kLanguages[] = {"ja", "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "nl",
                                          "pt", "pt-BR", "ru", "ko", "zh-Hans", "zh-Hant"};
 constexpr int kNbLanguages = (int)(sizeof kLanguages / sizeof kLanguages[0]);
+// valeurs de la clé controller_style, dans l'ordre de Settings::controller_style
+inline const char* const kStylesManette[4] = {"auto", "playstation", "xbox", "nintendo"};
+// valeurs des clés left_stick_response et right_stick_response, dans l'ordre de stick::Reponse
+inline const char* const kReponsesStick[5] = {"original", "precise", "linear", "quick", "custom"};
 // valeurs des clés dlss et fsr, dans l'ordre de Settings::dlss et Settings::fsr
 inline const char* const kModesDlss[6] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
 inline const char* const kModesFsr[6] = {"off", "native", "quality", "balanced", "performance", "ultra_performance"};

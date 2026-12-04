@@ -4,6 +4,11 @@
 
 #include <cstring>
 
+#ifdef __APPLE__
+union SDL_Event;
+struct SDL_Window;
+#endif
+
 namespace hos {
 
 void gfx_open_window(int width, int height);           // crée la fenêtre hôte (une fois)
@@ -46,6 +51,12 @@ void host_set_vibration(int side, float amp_low, float freq_low, float amp_high,
 void kbm_window_created(void* hwnd);
 bool kbm_wndproc(void* hwnd, unsigned msg, uintptr_t wp, intptr_t lp, intptr_t* res);
 uint32_t kbm_mouse_buttons();
+// mouse_steer : position du stick gauche virtuel que la souris pousse (-1 à 1, haut = +y) ; faux hors capture
+bool kbm_stick(float* x, float* y);
+#ifdef __APPLE__   // souris relative de SDL3 : chaque événement, puis après chaque tour (fil principal, present.cpp)
+void kbm_sdl_event(SDL_Window* w, const SDL_Event& e);
+void kbm_sdl_tour(SDL_Window* w, bool plein_ecran);
+#endif
 void kbm_release();   // (aussi dans hos.h) curseur de Windows rendu s'il est retenu, avant de terminer le processus
 // Ctrl, Maj, Alt tenus (Settings::MODIF_*, input.cpp) ; AltGr ne compte ni comme Ctrl ni comme Alt
 unsigned host_modifiers_held();

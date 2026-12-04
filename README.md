@@ -35,7 +35,8 @@ This is not an official release. Whether it goes into the original project is be
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
   as lines.
 - **An app** in your Applications folder to start the game.
-- The original's **in-game menu** (F1), with volume working on macOS.
+- The original's **in-game menu** (F1), with volume working on macOS and a visual controls screen.
+- **Mouse aiming** (upstream's is Windows only).
 
 ## Tested on
 
@@ -112,7 +113,7 @@ start compiles everything at once and the game's watchdog may close it.
 ## Settings
 
 Settings are in `recomp/build/full/recomp.ini`, created at the first start. **F1** (or Insert) opens the in-game menu
-for the common ones. The settings below, which matter most on this port, are edited in the file:
+for the common ones; those that need a restart of the game are marked "needs restart". The settings below, which matter most on this port, are edited in the file:
 
 | Setting | What it does | Default |
 |---|---|---|
@@ -128,7 +129,49 @@ for the common ones. The settings below, which matter most on this port, are edi
 With `aspect_ratio = auto` the game fills the screen. By default the flight HUD stays in the central 16:9 area, as on the
 console; with `hud_edges = true` its panels, radar, calls for help and boss gauge move out to the edges, and the frame
 rate counter moves to the bottom left. The "Tactical Advice" loading screen and the mission report, which the game lays
-out in 16:9 from the left edge, are always centred.
+out in 16:9 from the left edge, are always centred. The "Back / Select" bar of the sub-menus goes to the right edge, and
+the flat planet pictures of the title screen and the Corneria intro are widened to fill the picture.
+
+### Controls
+
+**F1 → Controls** shows your controller (PlayStation, Xbox or Nintendo, detected or chosen) and lets you remap its
+buttons, shape each stick and set where the triggers register.
+
+With a PlayStation or Xbox controller, the game's own button prompts show **your** buttons (✕ ○ □ △, L1, LT…), following
+your remapping; the icons are drawn by the port. **F1 → Game → Button prompts** switches back to the Switch icons
+(`prompt_icons` in recomp.ini).
+
+- Stick response: Original (as before), Precise, Linear, Quick or **Custom**, a curve you draw with three points (the
+  game's input at a quarter, half and three quarters of the stick's travel), with an adjustable deadzone and outer limit.
+- **Mouse** (F1 → Controls → Keys · Mouse, off by default):
+  - **Steer the ship** (takes effect at once): the mouse pushes the left stick, so you fly in every view. Left click
+    fires, right click bombs, middle click changes view, the wheel somersaults (up) and U-turns (down), Left Shift
+    boosts, Space brakes, Q / E tilt. Sensitivity and how the stick returns to the centre are set next to it.
+  - **Game's aiming** (from the next launch): the mouse stands in for a Joy-Con 2 laid on the table, and the game
+    switches to its own mouse aiming, in first-person view, when it moves.
+
+  In full screen the cursor is held while the game is in front (windowed: click in the picture); F9 or Cmd+Tab gives it
+  back. The controller and keyboard keep working.
+- **Testing a controller**: F1 → Controls → Test the controller (or press Share / View on that tab). Everything you press
+  lights up on the drawing and nothing in the menu reacts; hold Back, or press Esc, to leave.
+
+### Frame rate limit and VSync
+
+**F1 → Graphics → Frame rate limit** sets the most frames per second the game runs at (from the next start; 60, 90 and
+120 are the values tested for play). On macOS the slider stops at 120: in a test set to 144 the game stayed at 120.
+
+**VSync → Scanline** (experimental, off by default) follows the idea of
+[RTSS Scanline Sync](https://forums.blurbusters.com/viewtopic.php?t=4916): vertical sync stays off, and each frame is
+flipped at a fixed point of the screen's refresh so that the tear line can be pushed off the screen with **Tear line
+position**. macOS does not report the line being drawn, so the timing is estimated from the screen's refresh times.
+The frame rate becomes the screen's refresh divided by a whole number (72 fps on a 144 Hz screen with a 120 limit; 120
+with the screen set to 120 Hz), and the main screen is the one followed.
+
+### Start screen (macOS)
+
+Before the game loads, a small screen offers **Play**, **Settings** (the same menu as F1) and **Quit**, so that settings
+which need a restart can be chosen first. **Show this screen → Off** skips it; **F1 → Game → Start screen** brings it
+back.
 
 ### Background shader compiling
 
@@ -180,10 +223,11 @@ defaults:
 ## Known limits
 
 - No launcher window and no automatic updates.
-- No mouse mode, DLSS or FSR.
-- Some backgrounds are still made for 16:9: in the Corneria intro, sky shows at the sides of the picture.
-- The ultrawide changes were checked on the Challenge mode maps unlocked on the test save; co-op, the pause menu and
-  underwater levels were not checked.
+- No DLSS or FSR.
+- Other backgrounds made for 16:9 may remain: the title screen and the Corneria intro are fixed, other intros and
+  cinematics were not checked.
+- The ultrawide changes were checked on the title and main menus, Training, Corneria and the Challenge mode maps unlocked
+  on the test save (pause menu on Corneria only); co-op and most later screens were not checked.
 - The shader list covers what one Mac has played, with HDR off, including one campaign route and 12 Challenge levels run
   unattended. Other routes, training, multiplayer and probably HDR still compile shaders the first time.
 - Background shader compiling: how noticeable the late appearance is has not been judged over long play.

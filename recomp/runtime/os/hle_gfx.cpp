@@ -11,6 +11,7 @@
 // fenêtre hôte, la dernière couleur d'effacement de la texture présentée (preuve de la boucle).
 #include "gfx.h"
 #include "nvn.h"
+#include "scanline.h"
 #include "settings.h"
 #include "vk_render.h"
 
@@ -22,6 +23,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -139,8 +141,17 @@ void vi_zero_count(CPUState* ctx) { R(ctx, 0); }
 // Fréquence annoncée au jeu : RECOMP_REFRESH (60 par défaut). Le régulateur de cadence du moteur
 // cale ses présentations sur l'historique nn::vi::ListFrameHistory : sans lui il ajoute une
 // période entière après le travail de l'image (≈ 20 ms → 50 img/s).
-uint32_t refresh_hz() { return (uint32_t)settings().refresh_rate; }   // recomp.ini : refresh_rate
-uint64_t vblank_period() { return rt_cntfrq() / refresh_hz(); }   // en ticks du compteur invité (31,25 MHz)
+// Synchronisation par balayage (scanline.h) : la cadence est alors celle de l'écran divisée par un nombre entier.
+uint32_t refresh_hz() {   // recomp.ini : refresh_rate
+    const int cap = settings().refresh_rate;
+    if (!scanline::active()) return (uint32_t)cap;
+    return (uint32_t)std::lround(scanline::refresh_hz() / scanline::divisor(cap));
+}
+uint64_t vblank_period() {   // en ticks du compteur invité (31,25 MHz)
+    if (scanline::active())
+        return (uint64_t)((double)scanline::period_ns() * scanline::divisor(settings().refresh_rate) * rt_cntfrq() / 1e9);
+    return rt_cntfrq() / (uint32_t)settings().refresh_rate;
+}
 // FrameInfo (0x28 o) : u64 état (2 = affichée), u64 numéro d'image, u64 ?, Tick, Tick
 struct FrameRec { uint64_t num = 0, queued = 0, shown = 0; };
 std::mutex g_hist_lk;

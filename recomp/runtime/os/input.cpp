@@ -24,6 +24,8 @@
 // (SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS) ; un Joy-Con seul se tient à l'horizontale, comme une petite manette.
 #include "gfx.h"
 #include "menu.h"
+#include "prompt_icons.h"
+#include "stick_response.h"
 #include "settings.h"
 
 #ifdef _WIN32
@@ -121,6 +123,8 @@ struct Pad {
 };
 bool g_sdl = false;
 std::vector<Pad> g_pads;
+// famille (SDL_GamepadType) : PS3 à PS5 (1), Switch Pro et Joy-Con (3), les autres comme Xbox (2)
+int famille_de(int type) { return type >= 4 && type <= 6 ? 1 : type >= 7 && type <= 11 ? 3 : 2; }
 
 #ifdef _WIN32
 std::string utf8(const std::wstring& w) {
@@ -221,12 +225,15 @@ bool charger_sdl() {
     return true;
 }
 
+// course d'une gâchette au-delà de laquelle elle compte comme appuyée, sur 32767
+int appui_gachette(int cote) { return settings().trigger_point[cote] * 32767 / 100; }
+
 // Entrée d'une manette SDL (Settings::P_*) appuyée ? Boutons : P_SUD … P_PAVE = SDL_GAMEPAD_BUTTON_SOUTH … TOUCHPAD ;
-// gâchettes : au-delà d'un quart de course.
+// gâchettes : au-delà du point d'appui réglé (un quart de course par défaut).
 bool entree_sdl(sdl::Gamepad* g, int e) {
     if (e >= Settings::P_SUD && e <= Settings::P_PAVE) return sdl::GetGamepadButton(g, e - Settings::P_SUD);
-    if (e == Settings::P_GACHETTE_G) return sdl::GetGamepadAxis(g, sdl::LEFT_TRIGGER) > 8000;
-    if (e == Settings::P_GACHETTE_D) return sdl::GetGamepadAxis(g, sdl::RIGHT_TRIGGER) > 8000;
+    if (e == Settings::P_GACHETTE_G) return sdl::GetGamepadAxis(g, sdl::LEFT_TRIGGER) > appui_gachette(0);
+    if (e == Settings::P_GACHETTE_D) return sdl::GetGamepadAxis(g, sdl::RIGHT_TRIGGER) > appui_gachette(1);
     return false;
 }
 
@@ -245,8 +252,8 @@ uint32_t entrees_xinput(const XINPUT_GAMEPAD& x) {
     uint32_t m = 0;
     for (auto& e : map)
         if (x.wButtons & e.x) m |= 1u << e.e;
-    if (x.bLeftTrigger > 30) m |= 1u << Settings::P_GACHETTE_G;
-    if (x.bRightTrigger > 30) m |= 1u << Settings::P_GACHETTE_D;
+    if (x.bLeftTrigger * 32767 / 255 > appui_gachette(0)) m |= 1u << Settings::P_GACHETTE_G;
+    if (x.bRightTrigger * 32767 / 255 > appui_gachette(1)) m |= 1u << Settings::P_GACHETTE_D;
     return m;
 }
 #endif
@@ -486,6 +493,14 @@ int32_t dead(int32_t v, int32_t dz) {
     return std::max(-STICK_MAX, std::min(STICK_MAX, v));
 }
 
+// Un stick d'une manette (0 gauche, 1 droit), selon le réglage du joueur (stick_response.h) ; `dz` : la zone morte de
+// la réponse d'origine
+void regler_stick(int cote, int32_t dz, int32_t& x, int32_t& y) {
+    const Settings& s = settings();
+    const int r = s.stick_response[cote];
+    if (r == stick::R_ORIGINE) x = dead(x, dz), y = dead(y, dz);
+    else stick::appliquer(r, s.stick_deadzone[cote], s.stick_outer[cote], s.stick_curve[cote], x, y);
+}
 // bits de direction déduits d'un stick (seuil à mi-course)
 uint64_t stick_dirs(int32_t x, int32_t y, uint64_t base) {
     constexpr int32_t T = STICK_MAX / 2;
@@ -563,8 +578,10 @@ HostPad host_poll_input() {
         bool actif[Settings::K_NB];
         touches_actives(actif);
         const uint32_t souris = kbm_mouse_buttons();
+        const bool pilote = settings().mouse_steer && !settings().mouse_keyboard;
+        const int8_t* des = pilote ? settings().steer_buttons : settings().mouse_buttons;
         for (int i = 0; i < Settings::M_NB; i++)
-            if ((souris >> i & 1) && settings().mouse_buttons[i] >= 0) actif[settings().mouse_buttons[i]] = true;
+            if ((souris >> i & 1) && des[i] >= 0) actif[des[i]] = true;
         for (int i = 0; i <= Settings::K_RIGHT; i++)
             if (actif[i]) p.buttons |= kBoutons[i];
         for (int i = Settings::K_LSL; i <= Settings::K_RSR; i++)
@@ -579,6 +596,9 @@ HostPad host_poll_input() {
         if (libre(0x0E) && key_vk(VK_BACK)) p.buttons |= BTN_B;
         if (libre(0x01) && key_vk(VK_ESCAPE)) p.buttons |= BTN_PLUS;
         if (libre(0x0F) && key_vk(VK_TAB)) p.buttons |= BTN_MINUS;
+        // la souris pilote : Maj gauche accélère et Espace freine, comme dans les jeux au clavier et à la souris
+        if (pilote && libre(0x2A) && key_sc(0x2A)) p.buttons |= BTN_X;
+        if (pilote && libre(0x39) && key_sc(0x39)) p.buttons |= BTN_B;
         p.lx = axis(actif[Settings::K_LS_LEFT], actif[Settings::K_LS_RIGHT]);
         p.ly = axis(actif[Settings::K_LS_DOWN], actif[Settings::K_LS_UP]);
         p.rx = axis(actif[Settings::K_RS_LEFT], actif[Settings::K_RS_RIGHT]);
@@ -595,6 +615,7 @@ HostPad host_poll_input() {
     // joueur, et stick gauche de la première manette qui le penche
     uint32_t brut = 0;
     int32_t brut_lx = 0, brut_ly = 0;
+    menu::Brut manette_vue;   // écran des contrôles : sans zone morte, le stick le plus penché et la gâchette la plus enfoncée
     if (g_sdl) {
         static int tour = 0;
 #ifdef _WIN32
@@ -602,6 +623,9 @@ HostPad host_poll_input() {
 #endif   // (Linux : les événements de SDL sont traités par le fil principal, present.cpp)
         if (++tour % 30 == 0) suivre_pads();
         sdl::UpdateGamepads();
+        // famille de la première manette branchée, pour les icônes des invites : donnée même sans le focus, pour
+        // qu'elles ne changent pas quand la fenêtre le perd
+        prompt_icons::manette(g_pads.empty() ? 0 : famille_de(g_pads.front().type));
         for (Pad& pd : g_pads) {
             if (!lire) break;
             p.xinput = true;
@@ -611,17 +635,28 @@ HostPad host_poll_input() {
             for (int e = Settings::P_SUD; e < Settings::P_NB; e++)
                 if (entree_sdl(pd.g, e)) brut |= 1u << e;
             // SDL : y positif vers le bas ; Switch : vers le haut
-            auto ax = [&](int a, bool inv, int32_t dz) {
-                int32_t v = sdl::GetGamepadAxis(pd.g, a);
-                if (inv) v = -v;
-                return dead(std::max(-STICK_MAX, std::min(STICK_MAX, v)), dz);
+            auto cru = [&](int a, bool inv) {
+                const int32_t v = sdl::GetGamepadAxis(pd.g, a);
+                return std::max(-STICK_MAX, std::min(STICK_MAX, inv ? -v : v));
             };
-            p.lx = mix(p.lx, ax(sdl::LEFTX, false, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
-            p.ly = mix(p.ly, ax(sdl::LEFTY, true, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
-            p.rx = mix(p.rx, ax(sdl::RIGHTX, false, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE));
-            p.ry = mix(p.ry, ax(sdl::RIGHTY, true, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE));
-            brut_lx = mix(brut_lx, ax(sdl::LEFTX, false, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
-            brut_ly = mix(brut_ly, ax(sdl::LEFTY, true, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
+            const int32_t gx = cru(sdl::LEFTX, false), gy = cru(sdl::LEFTY, true);
+            const int32_t dx = cru(sdl::RIGHTX, false), dy = cru(sdl::RIGHTY, true);
+            int32_t x = gx, y = gy;
+            regler_stick(0, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, x, y);
+            p.lx = mix(p.lx, x), p.ly = mix(p.ly, y);
+            x = dx, y = dy;
+            regler_stick(1, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, x, y);
+            p.rx = mix(p.rx, x), p.ry = mix(p.ry, y);
+            // le menu se dirige avec le stick gauche à la zone morte d'origine, quel que soit le réglage
+            brut_lx = mix(brut_lx, dead(gx, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
+            brut_ly = mix(brut_ly, dead(gy, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
+            manette_vue.lx = mix(manette_vue.lx, gx);
+            manette_vue.ly = mix(manette_vue.ly, gy);
+            manette_vue.rx = mix(manette_vue.rx, dx);
+            manette_vue.ry = mix(manette_vue.ry, dy);
+            manette_vue.lt = std::max(manette_vue.lt, cru(sdl::LEFT_TRIGGER, false));
+            manette_vue.rt = std::max(manette_vue.rt, cru(sdl::RIGHT_TRIGGER, false));
+            if (!manette_vue.famille) manette_vue.famille = famille_de(pd.type);
         }
     }
     appliquer_vibrations(lire && !menu::ouvert());   // pas de vibrations pendant que le menu en jeu est ouvert
@@ -632,10 +667,18 @@ HostPad host_poll_input() {
         const uint32_t e = entrees_xinput(st.Gamepad);   // mêmes réglages que les manettes SDL
         for (int i = 0; i < Settings::PAD_NB; i++)
             if (settings().pad[i] && (e >> settings().pad[i] & 1)) p.buttons |= kBoutons[i];
-        p.lx = mix(p.lx, dead(st.Gamepad.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
-        p.ly = mix(p.ly, dead(st.Gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE));
-        p.rx = mix(p.rx, dead(st.Gamepad.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE));
-        p.ry = mix(p.ry, dead(st.Gamepad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE));
+        int32_t x = st.Gamepad.sThumbLX, y = st.Gamepad.sThumbLY;
+        regler_stick(0, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, x, y);
+        p.lx = mix(p.lx, x), p.ly = mix(p.ly, y);
+        x = st.Gamepad.sThumbRX, y = st.Gamepad.sThumbRY;
+        regler_stick(1, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, x, y);
+        p.rx = mix(p.rx, x), p.ry = mix(p.ry, y);
+        menu::Brut vue;   // écran des contrôles
+        vue.famille = 2;
+        vue.lx = st.Gamepad.sThumbLX, vue.ly = st.Gamepad.sThumbLY, vue.rx = st.Gamepad.sThumbRX, vue.ry = st.Gamepad.sThumbRY;
+        vue.lt = st.Gamepad.bLeftTrigger * 32767 / 255, vue.rt = st.Gamepad.bRightTrigger * 32767 / 255;
+        manette_vue = vue;
+        prompt_icons::manette(vue.famille);
         brut = e;
         brut_lx = dead(st.Gamepad.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
         brut_ly = dead(st.Gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
@@ -644,10 +687,20 @@ HostPad host_poll_input() {
     // Menu en jeu : il lit la manette lui-même (le clavier lui vient de la fenêtre) ; ouvert, le jeu ne reçoit rien, et
     // rien non plus juste après sa fermeture tant qu'un bouton reste appuyé (celui qui l'a fermé ne passe pas au jeu).
     menu::manette(brut, brut_lx, brut_ly);
+    menu::manette_brut(manette_vue);
     if (menu::masquer((p.buttons & 0xFFFF) == 0)) {
         const bool branchee = p.xinput;
         p = HostPad{};
         p.xinput = branchee;
+    }
+    // mouse_steer : le stick virtuel de la souris, quand ni le clavier ni une manette ne poussent le stick gauche
+    float sx = 0, sy = 0;
+    if (!menu::ouvert() && kbm_stick(&sx, &sy) && !p.lx && !p.ly) {
+        const float n = std::hypot(sx, sy);
+        if (n > 0.02f) {   // passé la zone morte du jeu dès que la souris bouge
+            const float k = (0.12f + 0.88f * n) / n * (float)STICK_MAX;
+            p.lx = (int32_t)(sx * k), p.ly = (int32_t)(sy * k);
+        }
     }
     // diagnostic : RECOMP_AUTOPRESS=1 appuie sur A 100 ms toutes les 2 s (tests sans écran) ;
     // RECOMP_AUTOPRESS_UNTIL=s : seulement pendant les s premières secondes (écran titre), le jeu se

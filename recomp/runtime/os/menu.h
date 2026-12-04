@@ -8,8 +8,9 @@
 // ImGui pour le dessin seulement, ses propres touches, manette et souris, lignes à valeur, lignes « au prochain
 // lancement »), réécrit pour ce jeu, ses réglages (recomp.ini) et l'allure de son launcher.
 //
-// Trois fichiers :
+// Quatre fichiers :
 //   menu.cpp       les lignes, les entrées, le dessin (listes de dessin de Dear ImGui) ; ni Windows ni Vulkan ;
+//   menu_controls.cpp  l'écran des contrôles (la manette dessinée) ;
 //   menu_ui.h      l'allure (couleurs du launcher, textes, touches dessinées) ;
 //   menu_vk.cpp    Dear ImGui sur les images de la fenêtre (Vulkan), polices, textures.
 // Le reste de l'hôte lui parle par les fonctions ci-dessous, et lui rend les services de l'espace hote.
@@ -38,13 +39,24 @@ void manette(uint32_t entrees, int32_t lx, int32_t ly);
 // Le jeu ne doit recevoir aucune entrée : menu ouvert, ou juste fermé et un bouton de la fermeture encore appuyé
 // (`neutre` : aucun bouton du jeu appuyé à cette lecture, ce qui lève l'attente).
 bool masquer(bool neutre);
+// La première manette, pour l'écran des contrôles : famille (0 aucune, 1 PlayStation, 2 Xbox, 3 Nintendo : les valeurs
+// de controls::Style), sticks avant zone morte (±32767, haut = +y), gâchettes (0 à 32767).
+struct Brut {
+    int famille = 0;
+    int32_t lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
+};
+void manette_brut(const Brut& b);
 
 // ---- présentation (menu_vk.cpp, fil qui présente) ----
 // Une fois par image présentée : entrées traitées ; vrai s'il y a quelque chose à dessiner (menu ouvert, compteur
 // d'images, rappel de la touche au démarrage). Rien ne coûte tant que c'est faux.
 bool a_dessiner();
 void dessiner(float w, float h);   // entre vk::debut et vk::enregistrer : le menu, le compteur, le rappel
-bool ouvert();
+bool ouvert();   // (vrai aussi sur l'écran de démarrage : le jeu n'a alors ni souris ni entrées)
+
+// ---- écran de démarrage (avant le jeu : Jouer, Réglages, Quitter) ----
+void demarrage_ouvrir();
+int demarrage_reponse();   // 0 : le joueur n'a pas encore choisi, 1 : jouer, 2 : quitter
 
 // ---- services de l'hôte ----
 namespace hote {

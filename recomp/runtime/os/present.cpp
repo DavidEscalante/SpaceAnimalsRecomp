@@ -692,6 +692,9 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
         }
         if (const int pe = g_plein_ecran_demande.exchange(-1); pe >= 0 && g_win.load())   // menu en jeu
             set_borderless(g_win.load(), pe == 1);
+#ifdef __APPLE__
+        kbm_sdl_tour(g_win.load(), g_borderless);   // souris prise ou rendue selon le menu et le focus
+#endif
         SDL_Event e;
         if (!SDL_WaitEventTimeout(&e, 50)) continue;
         // au plus 64 événements par tour : une manette qui en envoie sans arrêt (capteurs d'une manette PS4, vu sur ce
@@ -699,6 +702,9 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
         int n_evenements = 0;
         do {
             SDL_Window* w = g_win.load();
+#ifdef __APPLE__
+            kbm_sdl_event(w, e);   // visée à la souris (hle_kbm.cpp)
+#endif
             switch (e.type) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
