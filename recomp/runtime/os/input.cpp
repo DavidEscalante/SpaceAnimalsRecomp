@@ -631,9 +631,6 @@ HostPad host_poll_input() {
         for (Pad& pd : g_pads) {
             if (!lire) break;
             p.xinput = true;
-            // chaque bouton de la Switch : l'entrée choisie (settings().pad ; par défaut, la disposition par position)
-            for (int i = 0; i < Settings::PAD_NB; i++)
-                if (entree_sdl(pd.g, settings().pad[i])) p.buttons |= kBoutons[i];
             for (int e = Settings::P_SUD; e < Settings::P_NB; e++)
                 if (entree_sdl(pd.g, e)) brut |= 1u << e;
             // SDL : y positif vers le bas ; Switch : vers le haut
@@ -667,8 +664,6 @@ HostPad host_poll_input() {
     if (!g_sdl && g_xget && lire && g_xget(0, &st) == ERROR_SUCCESS) {
         p.xinput = true;
         const uint32_t e = entrees_xinput(st.Gamepad);   // mêmes réglages que les manettes SDL
-        for (int i = 0; i < Settings::PAD_NB; i++)
-            if (settings().pad[i] && (e >> settings().pad[i] & 1)) p.buttons |= kBoutons[i];
         int32_t x = st.Gamepad.sThumbLX, y = st.Gamepad.sThumbLY;
         regler_stick(0, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, x, y);
         p.lx = mix(p.lx, x), p.ly = mix(p.ly, y);
@@ -686,6 +681,11 @@ HostPad host_poll_input() {
         brut_ly = dead(st.Gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
     }
 #endif
+    // chaque bouton de la Switch : l'entrée choisie (settings().pad ; par défaut, la disposition par position), parmi
+    // celles que les raccourcis du menu laissent au jeu
+    const uint32_t vues = menu::raccourcis(brut, lire);
+    for (int i = 0; i < Settings::PAD_NB; i++)
+        if (settings().pad[i] && (vues >> settings().pad[i] & 1)) p.buttons |= kBoutons[i];
     // Menu en jeu : il lit la manette lui-même (le clavier lui vient de la fenêtre) ; ouvert, le jeu ne reçoit rien, et
     // rien non plus juste après sa fermeture tant qu'un bouton reste appuyé (celui qui l'a fermé ne passe pas au jeu).
     menu::manette(brut, brut_lx, brut_ly);

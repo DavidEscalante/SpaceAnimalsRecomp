@@ -351,6 +351,9 @@ const char* const kCleMenu = R"(
 show_fps = false
 menu_size = medium
 menu_colors = mint
+; Raccourcis à la manette, réglés avec F1 (ligne choisie, puis X) : shortcut_volume = back+updown règle le volume avec
+; View/Back tenu et la croix. Gamepad shortcuts, set from F1 (select a row, then press X): shortcut_volume =
+; back+updown changes the volume with View/Back held and the D-pad.
 )";
 
 std::string trim(const std::string& s) {
@@ -735,6 +738,16 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         bool b;
         if (parse_bool(v, &b)) (k == "texture_release" ? g_settings.texture_release : g_settings.shaders_on_demand) = b;
         else HLOG("cfg", "%s: %s = '%s' invalid (true or false): ignored", src, k.c_str(), v.c_str());
+    } else if (k.rfind("shortcut_", 0) == 0) {   // raccourci à la manette d'un réglage (menu en jeu)
+        int i = 0, code = -1;
+        while (i < Settings::RA_NB && k.compare(9, std::string::npos, kRaccourcis[i]) != 0) i++;
+        const std::string m = lower(v);
+        for (int c = 0; c <= (Settings::P_NB - 1) * 2 + 2 && code < 0; c++)
+            if (m == raccourci_texte(c)) code = c;
+        if (i >= Settings::RA_NB) HLOG("cfg", "%s: unknown key '%s' ignored", src, k.c_str());
+        else if (code >= 0) g_settings.shortcut[i] = (uint8_t)code;
+        else HLOG("cfg", "%s: %s = '%s' invalid (none, or a button and a D-pad pair such as back+updown): ignored", src,
+                  k.c_str(), v.c_str());
     } else if (k.rfind("pad_", 0) == 0) {   // bouton de manette d'une action (page Contrôles du launcher, onglet Manette)
         int i = 0, e = 0;
         while (i < Settings::PAD_NB && k.compare(4, std::string::npos, kNomsActions[i]) != 0) i++;

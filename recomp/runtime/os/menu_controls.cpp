@@ -1,6 +1,7 @@
 // Écran des contrôles : voir menu_controls.h. La manette est dessinée en traits sur les listes de Dear ImGui, sans
 // image : trois dispositions (PlayStation : croix en haut à gauche, sticks en bas ; Xbox et Nintendo : stick gauche en
-// haut, croix en bas), les symboles de la famille choisie, et à côté de chaque bouton le bouton de la Switch envoyé.
+// haut, croix en bas), les symboles de la famille choisie, et à côté de chaque bouton ce qu'il fait
+// dans le jeu et le bouton de la Switch envoyé.
 // Les boutons appuyés s'allument et les sticks bougent avec la manette.
 #include "menu_controls.h"
 
@@ -532,16 +533,23 @@ void dessiner_disposition(Ctx& c, ImVec2 a, ImVec2 b, const Disposition& d, std:
                      appuye ? alpha(kVert, 0.4f) : opacite(kFond, 240));
 
             const std::string& v = d.envoie[cs - C_GAUCHE];
-            const char* t = d.attente && choisi ? "…" : v.empty() ? "—" : v.c_str();
+            // en grand ce que fait le bouton, et le bouton de la Switch en petit ; sans action connue, le bouton en grand
+            const std::string& ac = d.action[cs - C_GAUCHE];
+            // (croix : « D-pad ↑ » se suffit, et l'action garde sa taille)
+            const std::string sw = ac.empty() ? std::string("SWITCH") : v.size() > 3 ? v : "SWITCH " + v;
+            const char* t = d.attente && choisi ? "…" : v.empty() ? "—" : ac.empty() ? v.c_str() : ac.c_str();
             const float petit = 11 * s;
-            const float lg_sw = taille_de(c.f.texte, petit, "SWITCH").x;
+            const float lg_sw = taille_de(c.f.texte, petit, sw.c_str()).x;
             const float place = lg_etiq - lg_p - 24 * s - lg_sw;
             const float gros = taille_qui_tient(c.f.gras, 18 * s, 9 * s, s, place, t);
             const float lg_t = taille_de(c.f.gras, gros, t).x;
             const float xt = cote ? mp.x + lg_p * 0.5f + 10 * s : mp.x - lg_p * 0.5f - 10 * s - lg_sw - 6 * s - lg_t;
-            if (!v.empty()) texte_milieu(c, c.f.texte, petit, xt, ym + 1.5f * s, choisi ? kVertPale : kEteint, "SWITCH");
-            texte_milieu(c, c.f.gras, gros, v.empty() ? (cote ? xt : mp.x - lg_p * 0.5f - 10 * s - lg_t) : xt + lg_sw + 6 * s, ym,
-                         d.attente && choisi ? kAmbre : v.empty() ? kEteint : choisi ? kBlanc : kTexte, t);
+            // à droite, l'action touche la pastille comme à gauche : le bouton de la Switch passe après elle
+            const bool apres = cote && !ac.empty();
+            const float x_sw = apres ? xt + lg_t + 7 * s : xt;
+            const float x_t = v.empty() ? (cote ? xt : mp.x - lg_p * 0.5f - 10 * s - lg_t) : apres ? xt : xt + lg_sw + 6 * s;
+            if (!v.empty()) texte_milieu(c, c.f.texte, petit, x_sw, ym + 1.5f * s, choisi ? kVertPale : kEteint, sw.c_str());
+            texte_milieu(c, c.f.gras, gros, x_t, ym, d.attente && choisi ? kAmbre : v.empty() ? kEteint : choisi ? kBlanc : kTexte, t);
             zones.push_back({za, zb, Z_CASE, cs});
         }
     }

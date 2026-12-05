@@ -114,6 +114,11 @@ struct Settings {
     static constexpr int PAD_NB = 16;   // boutons K_A … K_RIGHT (les sticks restent les sticks)
     uint8_t pad[PAD_NB] = {P_EST, P_SUD, P_NORD, P_OUEST, P_EPAULE_G, P_EPAULE_D, P_GACHETTE_G, P_GACHETTE_D,
                            P_START, P_BACK, P_STICK_G, P_STICK_D, P_HAUT, P_BAS, P_GAUCHE, P_DROITE};
+    // Raccourcis à la manette (recomp.ini, clés shortcut_… écrites par le menu en jeu) : un par réglage de
+    // kRaccourcis. 0 : aucun ; sinon entrée tenue (P_*) et paire de la croix, codées par menu_raccourcis.h
+    // (entrée * 2 + axe + 1, axe 0 haut et bas, 1 gauche et droite).
+    static constexpr int RA_NB = 15;
+    uint8_t shortcut[RA_NB] = {};
     // Économie de mémoire (depuis la 1.0.3) : mémoire du jeu engagée à la demande (memory.cpp) et pools du jeu importés
     // par fenêtres (vk_render.cpp). false : comportement des versions 1.0.0 à 1.0.2 (tout engagé à la réservation,
     // pools importés en entier, tous au premier calcul à mémoire globale) : recours si un joueur a un problème.
@@ -237,6 +242,15 @@ inline const char* const PAD_ENTREES[Settings::P_NB] = {
     "none", "south", "east", "west", "north", "back", "guide", "start", "leftstick", "rightstick", "leftshoulder",
     "rightshoulder", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "misc1", "right_paddle1", "left_paddle1",
     "right_paddle2", "left_paddle2", "touchpad", "lefttrigger", "righttrigger"};
+// réglages qui peuvent avoir un raccourci (clés shortcut_…), dans l'ordre de Settings::shortcut
+inline const char* const kRaccourcis[Settings::RA_NB] = {
+    "window_mode", "refresh_rate", "vsync", "scanline_position", "frame_pacing", "render_quality", "render_scale",
+    "fsr_sharpness", "texture_detail", "vibration", "volume", "prompt_icons", "menu_size", "menu_colors", "show_fps"};
+// valeur d'une clé shortcut_… : « none », ou bouton tenu et paire de la croix, « back+updown », « leftstick+leftright »
+inline std::string raccourci_texte(int code) {
+    if (code <= 0 || (code - 1) / 2 >= Settings::P_NB) return "none";
+    return std::string(PAD_ENTREES[(code - 1) / 2]) + ((code - 1) % 2 ? "+leftright" : "+updown");
+}
 // codes de langue de la console (nn::settings::LanguageCode), écriture canonique
 inline const char* const kLanguages[] = {"ja", "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "nl",
                                          "pt", "pt-BR", "ru", "ko", "zh-Hans", "zh-Hant"};

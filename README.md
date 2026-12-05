@@ -147,6 +147,19 @@ Changing a setting you judge on the picture hides the menu, leaving only that ro
 resolution, upscaling quality, FSR sharpening, texture detail, frame rate limit, VSync, scanline position, frame pacing
 and button prompts. Left and right keep adjusting it; **Back** (or Enter, or a click on the game) brings the menu back.
 
+**Gamepad shortcuts** change a setting while you play, without opening the menu. Select a setting that applies at once,
+press **X** (Xbox layout; the footer names the button), then hold **X** (the bomb button), **View**, **LS** or **RS** (a
+stick click) and tap the D-pad. Tapping up or down gives that shortcut up and down, left or right gives it left and
+right, so each held button carries two settings. Press X alone in the shortcut window to remove the shortcut. Buttons
+used for flying (A, B, Y, the shoulders and the triggers) cannot be held this way.
+
+While playing, a quick tap on a button with a shortcut still does its usual action, when you let go of it. Held for more
+than about 0.3 s it does not: a list at the bottom of the screen shows what the D-pad changes with it, with the current
+values. Tapping the D-pad shows the setting's row for a moment, and the new value is saved. The game sees neither the
+button while it is down nor the D-pad used with it, so a bomb or a view change comes on release rather than on press.
+Buttons without a shortcut are unchanged. In recomp.ini these are the `shortcut_…` keys, for example
+`shortcut_volume = west+updown`.
+
 On macOS the HUD fonts are optional and are not included here. The menu uses them when they are installed in
 `~/Library/Fonts` or `/Library/Fonts`, and other fonts when they are not: `Orbitron-Bold.ttf` for titles,
 `Saira-SemiBold.ttf` and `Saira-Regular.ttf` for text and values, `UAV-OSD-Sans-Mono.ttf` for the small codes.
@@ -162,7 +175,9 @@ the flat planet pictures of the title screen and the Corneria intro are widened 
 ### Controls
 
 **F1 → Controls** shows your controller (PlayStation, Xbox or Nintendo, detected or chosen) and lets you remap its
-buttons, shape each stick and set where the triggers register.
+buttons, shape each stick and set where the triggers register. Each button shows what it does in the game (as on the
+game's own Controls screen, for the Arwing) beside the Switch button it sends, and the line below gives the details
+of the highlighted one.
 
 The game's own button prompts show what you are using, and switch as you go: after a key or a click, the **keys and
 mouse buttons** that do each action; after a gamepad button or a clear stick push, **your** PlayStation or Xbox buttons

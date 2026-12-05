@@ -15,6 +15,7 @@
 #include "audio_out.h"
 #include "gfx.h"
 #include "menu_controls.h"
+#include "menu_raccourcis.h"
 #include "stick_response.h"
 #include "menu_ui.h"
 #include "scanline.h"
@@ -239,7 +240,7 @@ const Texte TEXTES[] = {
     {"sec_2", "GÂCHETTES", "TRIGGERS"},
     {"sec_3", "VIBRATIONS", "VIBRATION"},
     {"sec_4", "CLAVIER · SOURIS", "KEYS · MOUSE"},
-    {"sec_0_aide", "La manette, et ce que chaque bouton envoie à la Switch.", "The controller, and what each button sends to the Switch."},
+    {"sec_0_aide", "La manette, et ce que chaque bouton fait dans le jeu.", "The controller, and what each button does in the game."},
     {"sec_1_aide", "Zones mortes et réponse des sticks.", "Stick deadzones and response."},
     {"sec_2_aide", "Point d'appui des gâchettes.", "Where the triggers register a press."},
     {"sec_3_aide", "Les vibrations de la manette.", "The controller's rumble."},
@@ -319,6 +320,34 @@ const Texte TEXTES[] = {
     {"envoie_suite",
      " au jeu. Entrée : appuyez ensuite sur le bouton qui doit l'envoyer à sa place ; les deux échangent.",
      " to the game. Enter: then press the button that should send it instead; the two swap."},
+    // ce que fait chaque bouton de la Switch (clé : Settings::K_*), repris de l'écran des commandes du jeu (Arwing)
+    {"act_0", "Tir", "Shoot"},
+    {"act_1", "Frein", "Brake"},
+    {"act_2", "Accélérer", "Boost"},
+    {"act_3", "Bombe", "Bomb"},
+    {"act_4", "Incliner G", "Tilt left"},
+    {"act_5", "Incliner D", "Tilt right"},
+    {"act_8", "Pause", "Pause"},
+    {"act_9", "Vue", "Camera"},
+    {"act_12", "Looping", "Somersault"},
+    {"act_13", "Demi-tour", "U-turn"},
+    {"act_15", "Répondre", "Answer"},
+    {"act_0_aide", "Tir (maintenu : tir chargé)", "Shoot (hold: charge shot)"},
+    {"act_1_aide", "Frein", "Brake"},
+    {"act_2_aide", "Accélérer", "Boost"},
+    {"act_3_aide", "Bombe", "Bomb"},
+    {"act_4_aide", "Incliner à gauche (deux fois : tonneau)", "Tilt left (press twice: barrel roll)"},
+    {"act_5_aide", "Incliner à droite (deux fois : tonneau)", "Tilt right (press twice: barrel roll)"},
+    {"act_8_aide", "Pause", "Pause"},
+    {"act_9_aide", "Changer de vue", "Change view"},
+    {"act_12_aide", "Looping", "Somersault"},
+    {"act_13_aide", "Demi-tour (en combat à 360°)", "U-turn (in All-Range Mode)"},
+    {"act_15_aide", "Répondre à un message", "Answer a message"},
+    {"envoie_action", ". Envoie Switch ", ". Sends Switch "},
+    {"envoie_action_suite",
+     ". Entrée : appuyez ensuite sur le bouton qui doit le faire à sa place ; les deux échangent.",
+     ". Enter: then press the button that should do this instead; the two swap."},
+    {"attend_action", "Appuyez sur le bouton de la manette pour : ", "Press the controller button for: "},
     {"envoie_rien",
      " n'envoie rien. Entrée : appuyez ensuite sur le bouton dont il doit prendre la place.",
      " sends nothing. Enter: then press the button whose job it should take."},
@@ -335,9 +364,9 @@ const Texte TEXTES[] = {
     {"remettre_manette", "Remettre les boutons", "Reset buttons"},
     {"essayer", "Essayer la manette", "Test the controller"},
     {"essayer_aide",
-     "Appuyez sur tout ce que vous voulez : la manette dessinée montre ce que chaque bouton envoie, et rien ne bouge dans le "
+     "Appuyez sur tout ce que vous voulez : la manette dessinée montre ce que chaque bouton fait, et rien ne bouge dans le "
      "menu. Raccourci : Back / Share.",
-     "Press anything you like: the drawing shows what each button sends, and nothing in the menu moves. Shortcut: Back / Share."},
+     "Press anything you like: the drawing shows what each button does, and nothing in the menu moves. Shortcut: Back / Share."},
     {"essai_aide",
      "Essai en cours : boutons, sticks et gâchettes s'allument sur le dessin. Rien d'autre ne réagit.",
      "Testing: buttons, sticks and triggers light up on the drawing. Nothing else reacts."},
@@ -444,6 +473,26 @@ const Texte TEXTES[] = {
     {"i_fermer", "Fermer", "Close"},
     {"t_entree", "Entrée", "Enter"},
     {"t_echap", "Échap", "Esc"},
+    // raccourcis à la manette
+    {"i_raccourci", "Raccourci", "Shortcut"},
+    {"i_retirer", "Retirer", "Remove"},
+    {"rac_titre", "Raccourci", "Shortcut"},
+    {"rac_maintenir", "Maintenir", "Hold"},
+    {"rac_tenir", "Maintenez ", "Hold "},
+    {"rac_tenir_suite", ", puis appuyez sur la croix.", ", then tap the D-pad."},
+    {"rac_paire", "Haut ou bas : le raccourci prend haut et bas. Gauche ou droite : il prend gauche et droite.",
+     "Tap up or down to use up and down. Tap left or right to use left and right."},
+    {"rac_actuel", "Actuel : ", "Now: "},
+    {"rac_aucun", "Aucun raccourci pour l'instant.", "No shortcut yet."},
+    {"rac_refus", " sert à jouer et ne peut pas être tenu. Prenez ", " is used for flying and can't be held. Use "},
+    {"rac_court", "En jeu, un appui court garde l'action habituelle du bouton.",
+     "In the game, a quick tap still does the button's usual action."},
+    {"rac_sans", "Maintenez d'abord ", "First hold "},
+    {"rac_ou", " ou ", " or "},
+    {"rac_haut_bas", "HAUT/BAS", "UP/DOWN"},
+    {"rac_gauche_droite", "GAUCHE/DROITE", "LEFT/RIGHT"},
+    {"rac_deplace", " servait à « ", " was on “"},
+    {"rac_deplace_suite", " » : le raccourci est passé ici.", "”: moved here."},
     {"rappel", "Réglages", "Settings"},
     // boutons de la Switch (ordre de Settings::keys)
     {"b_10", "Clic du stick gauche", "Left stick click"},
@@ -1069,6 +1118,21 @@ float g_souris_x = -1, g_souris_y = -1;
 std::atomic<bool> g_tenu{false};   // bouton gauche enfoncé (clic et relache)
 int g_tire = -1, g_tire_vue = -1;  // curseur tiré à la souris : sa ligne et sa page ; -1 aucun
 Zone g_tire_zone{};                // sa piste au moment du clic : la ligne change de place quand l'aperçu s'ouvre
+
+// raccourcis à la manette (menu_raccourcis.h)
+std::mutex g_rac_mx;                       // le fil du jeu lit la manette, celui qui présente applique les pas
+raccourci::Suivi g_rac_suivi;              // sous g_rac_mx
+std::vector<raccourci::Pas> g_rac_pas;     // pas demandés pendant la partie, sous g_rac_mx
+std::atomic<uint64_t> g_rac_actifs{0};     // raccourci::bit_du_code de chaque raccourci donné
+std::atomic<uint32_t> g_rac_tenus{0};      // boutons de raccourci maintenus : leur liste se montre
+int g_rac_montre = -1;                     // ligne montrée seule après un pas, -1 aucune
+int g_rac_montre_code = 0;                 // et le raccourci qui l'a réglée
+std::chrono::steady_clock::time_point g_rac_t;
+constexpr double kRacDuree = 1.8;          // secondes à l'écran après le dernier pas
+int g_capture = -1;                        // fenêtre « Raccourci » ouverte pour cette ligne
+std::string g_capture_note;                // pourquoi le dernier essai n'a pas été pris
+bool g_capture_croix = false;              // la croix a servi depuis que quelque chose est tenu
+int g_rac_deplace = -1, g_rac_deplace_pour = -1;   // raccourci repris à une autre ligne, ligne qui l'a pris
 float g_h = 720;   // hauteur de la fenêtre au dernier dessin
 
 // places des éléments au dernier dessin, pour la souris
@@ -1123,6 +1187,9 @@ void ouvrir() {
     g_echange = -1;
     g_alerte = false;
     g_apercu = false;
+    g_capture = -1;
+    g_rac_deplace = -1;
+    g_rac_montre = -1;
     g_ouvert = true;
 }
 void fermer() {
@@ -1134,6 +1201,7 @@ void fermer() {
     g_confirme = false;
     g_alerte = false;
     g_apercu = false;
+    g_capture = -1;
     enregistrer();
     g_relache = true;
     g_ouvert = false;
@@ -1274,6 +1342,13 @@ std::string nom_bouton(int action) {
     return T(("b_" + std::to_string(action)).c_str());
 }
 std::string nom_entree(int e) { return T(("e_" + std::to_string(e)).c_str()); }
+// ce que le jeu fait du bouton de la Switch (texte « act_N », ou « act_N_aide ») ; vide : son écran des commandes
+// n'en dit rien (ZL, ZR, clics des sticks, croix à gauche)
+std::string nom_action(int action, const char* suite = "") {
+    const std::string cle = "act_" + std::to_string(action) + suite;
+    const char* t = T(cle.c_str());
+    return t == cle.c_str() ? std::string() : std::string(t);   // T rend la clé quand il n'a pas de texte
+}
 // Touche d'une action avec ses modificateurs (mode souris, launcher : « Maj + W »), noms du clavier du joueur
 std::string nom_combinaison(unsigned t) {
     std::string r;
@@ -1281,6 +1356,141 @@ std::string nom_combinaison(unsigned t) {
     if (t & Settings::MODIF_SHIFT) r += g_fr ? "Maj + " : "Shift + ";
     if (t & Settings::MODIF_ALT) r += "Alt + ";
     return r + hote::nom_touche(t & 0xFFFF);
+}
+
+// ---------------------------------------------------------------- raccourcis
+// lignes qui peuvent en avoir un, dans l'ordre de kRaccourcis (settings.h)
+const char* const kRacLignes[Settings::RA_NB] = {"aff",     "hz",       "vsync", "position", "cadence", "qualite",  "echelle", "nettete",
+                                                 "textures", "vib",     "volume", "invites", "taille",  "couleurs", "fps"};
+int rac_de(const Ligne& l) {
+    if (!l.v || l.relance || !l.applique) return -1;   // seulement ce qui vaut tout de suite
+    for (int i = 0; i < Settings::RA_NB; i++)
+        if (!strcmp(l.nom, kRacLignes[i])) return i;
+    return -1;
+}
+// bouton qui peut être tenu avec les réglages de la manette en cours : ce qu'il envoie ne se tient pas pour jouer (la
+// bombe, Y ; la vue, − ; les clics des sticks)
+bool tenable_ici(int e) {
+    if (!raccourci::tenable(e)) return false;
+    for (int i = 0; i < Settings::PAD_NB; i++)
+        if (settings().pad[i] == e && i != Settings::K_Y && i != Settings::K_MINUS && i != Settings::K_LSTICK &&
+            i != Settings::K_RSTICK)
+            return false;
+    return true;
+}
+void maj_raccourcis() {
+    uint64_t actifs = 0;
+    for (const Ligne& l : g_lignes)
+        if (const int r = rac_de(l); r >= 0) actifs |= raccourci::bit_du_code(settings().shortcut[r]);
+    g_rac_actifs = actifs;
+}
+// le raccourci r prend `code` (0 : retiré) ; celui qui l'avait le perd
+void donner_raccourci(int r, int code) {
+    Settings& s = settings_vivants();
+    g_rac_deplace = -1;
+    for (int j = 0; j < Settings::RA_NB; j++)
+        if (j != r && code && s.shortcut[j] == code) {
+            s.shortcut[j] = 0;
+            g_cles.insert(std::string("shortcut_") + kRaccourcis[j]);
+            g_rac_deplace = j, g_rac_deplace_pour = r;
+        }
+    s.shortcut[r] = (uint8_t)code;
+    g_cles.insert(std::string("shortcut_") + kRaccourcis[r]);
+    maj_raccourcis();
+}
+// la ligne choisie du menu, nullptr s'il n'y en a pas (clavier, courbe, liste des sections)
+const Ligne* ligne_choisie() {
+    if (g_vue == V_CLAVIER || g_vue == V_COURBE) return nullptr;
+    if (g_vue == V_CONTROLES && (!g_dans || g_section == SEC_DISPOSITION)) return nullptr;
+    const std::vector<int> lv = lignes_de(g_vue);
+    const int sel = g_sel[g_vue];
+    return sel >= 0 && sel < (int)lv.size() ? &g_lignes[lv[sel]] : nullptr;
+}
+bool raccourci_possible(const Ligne* l) {
+    return l && rac_de(*l) >= 0 && !bloquee(*l) && !echelle_imposee(*l) && !sans_methode(*l) && !sans_fsr(*l) &&
+           !sans_agrandissement(*l);
+}
+// le bouton qui ouvre la fenêtre « Raccourci » : le premier que le menu n'emploie pas
+int entree_raccourci() {
+    for (const int q : {(int)Settings::P_OUEST, (int)Settings::P_NORD})
+        if (q != entree_valider() && q != entree_retour()) return q;
+    return Settings::P_MISC1;
+}
+void ouvrir_capture() {
+    const Ligne* l = ligne_choisie();
+    if (!raccourci_possible(l)) return;
+    apercu_fin();
+    g_capture = (int)(l - g_lignes.data());
+    g_capture_note.clear();
+    g_capture_croix = true;   // le relâchement du bouton qui l'ouvre ne compte pas
+    g_confirme = false;
+    g_rac_deplace = -1;
+}
+void fermer_capture() {
+    g_capture = -1;
+    g_capture_note.clear();
+    g_pad_ignore |= g_pad.load();   // ce qui est encore tenu n'agit pas sur le menu
+    g_dir = -1;
+}
+std::string nom_sur_manette(int e);
+// « X, VIEW, LS ou RS » : les boutons usuels que l'on peut tenir avec les réglages en cours
+std::string noms_tenables() {
+    std::vector<std::string> v;
+    for (const int e : {(int)Settings::P_OUEST, (int)Settings::P_NORD, (int)Settings::P_EST, (int)Settings::P_SUD,
+                        (int)Settings::P_BACK, (int)Settings::P_STICK_G, (int)Settings::P_STICK_D})
+        if (tenable_ici(e)) v.push_back(nom_sur_manette(e));
+    std::string t;
+    for (size_t i = 0; i < v.size(); i++) t += (i == 0 ? "" : i + 1 == v.size() ? T("rac_ou") : ", ") + v[i];
+    return t;
+}
+std::string texte_raccourci(int code) {
+    return nom_sur_manette(raccourci::entree_du_code(code)) + " + " +
+           T(raccourci::axe_du_code(code) ? "rac_gauche_droite" : "rac_haut_bas");
+}
+// la fenêtre « Raccourci » à la manette : un bouton tenu puis la croix ; Retirer et Retour agissent au relâchement,
+// pour qu'un essai avec l'un d'eux tenu soit expliqué et non pris pour une sortie
+void manette_capture(uint32_t e, uint32_t nouveaux, uint32_t relaches) {
+    const int r = rac_de(g_lignes[g_capture]);
+    if (const uint32_t croix = nouveaux & raccourci::kCroix) {
+        g_capture_croix = true;
+        const int axe = croix & (bit(Settings::P_HAUT) | bit(Settings::P_BAS)) ? raccourci::HAUT_BAS : raccourci::GAUCHE_DROITE;
+        int autre = 0;
+        for (int i = Settings::P_SUD; i < Settings::P_NB; i++) {
+            if (!(e & bit(i)) || (raccourci::kCroix & bit(i))) continue;
+            if (tenable_ici(i)) {
+                donner_raccourci(r, raccourci::code(i, axe));
+                fermer_capture();
+                return;
+            }
+            autre = i;
+        }
+        g_capture_note = (autre ? nom_sur_manette(autre) + T("rac_refus") : std::string(T("rac_sans"))) + noms_tenables() + ".";
+        return;
+    }
+    if (!g_capture_croix) {
+        if (relaches & bit(entree_raccourci())) {
+            if (settings().shortcut[r]) donner_raccourci(r, 0);
+            fermer_capture();
+        } else if (relaches & bit(entree_retour())) {
+            fermer_capture();
+        }
+    }
+    if (!(e & ~raccourci::kCroix)) g_capture_croix = false;
+}
+void pas_de_valeur(const Ligne& l, int sens);
+// un pas demandé pendant la partie : la valeur change, et sa ligne se montre
+void appliquer_pas(const raccourci::Pas& p) {
+    for (const Ligne& l : g_lignes) {
+        const int r = rac_de(l);
+        if (r < 0 || settings().shortcut[r] != p.code) continue;
+        g_c.plein_ecran = hote::plein_ecran();   // Alt+Entrée a pu le changer
+        g_c.volume = audio_out::volume();
+        if (!p.repete || l.genre == G_CURSEUR) pas_de_valeur(l, p.sens);   // croix tenue : les curseurs seulement
+        g_rac_montre = (int)(&l - g_lignes.data());
+        g_rac_montre_code = p.code;
+        g_rac_t = std::chrono::steady_clock::now();
+        return;
+    }
 }
 
 // ---------------------------------------------------------------- actions
@@ -1412,6 +1622,10 @@ void agir_alerte(Act a) {
 }
 
 void agir(Act a) {
+    if (g_capture >= 0) {   // clavier : seul Retour y agit
+        if (a == A_RETOUR) fermer_capture();
+        return;
+    }
     if (g_alerte) {
         agir_alerte(a);
         return;
@@ -1492,6 +1706,11 @@ void touche_menu(const Ev& e) {
         }
         return;
     }
+    if (g_capture >= 0 && e.tv == TV_SUPPR) {
+        if (const int r = rac_de(g_lignes[g_capture]); settings().shortcut[r]) donner_raccourci(r, 0);
+        fermer_capture();
+        return;
+    }
     switch (e.tv) {
     case TV_HAUT: agir(A_HAUT); break;
     case TV_BAS: agir(A_BAS); break;
@@ -1539,6 +1758,10 @@ void clic_menu(int bouton) {
     g_pad_dernier = false;
     if (g_essai) {   // un clic sort de l'essai
         g_essai = false;
+        return;
+    }
+    if (g_capture >= 0) {   // un clic ferme la fenêtre « Raccourci »
+        fermer_capture();
         return;
     }
     if (g_attente) {   // un clic annule l'attente
@@ -1632,8 +1855,13 @@ void manette_menu() {
     g_pad_ignore &= brut;   // un bouton ignoré compte de nouveau une fois relâché
     const uint32_t e = brut & ~g_pad_ignore;
     const uint32_t nouveaux = e & ~g_pad_avant;
+    const uint32_t relaches = g_pad_avant & ~e;
     g_pad_avant = e;
     if (nouveaux) g_pad_dernier = true;
+    if (g_capture >= 0) {
+        manette_capture(e, nouveaux, relaches);
+        return;
+    }
     if (g_attente == 1) {   // le bouton attendu (la manette dessinée)
         for (int i = Settings::P_SUD; i < Settings::P_NB; i++)
             if (nouveaux & bit(i)) {
@@ -1661,6 +1889,10 @@ void manette_menu() {
             g_pad_ignore |= brut;
             g_dir = -1;
         }
+        return;
+    }
+    if (!g_alerte && (nouveaux & bit(entree_raccourci())) && raccourci_possible(ligne_choisie())) {
+        ouvrir_capture();
         return;
     }
     if (g_vue == V_CONTROLES && (nouveaux & bit(Settings::P_BACK)) && !(e & bit(Settings::P_START))) {
@@ -1709,6 +1941,7 @@ void init() {
     g_c.volume = audio_out::volume();
     g_depart = g_c;
     lignes_init();
+    maj_raccourcis();
     g_t0 = std::chrono::steady_clock::now();
     logf("menu", "in-game menu ready (F1, Insert, or the controller's centre button / Back + Start), %zu graphics card(s) listed",
          g_cartes.size());
@@ -1737,7 +1970,9 @@ struct Vu {   // une ligne telle qu'elle se montre
     bool danger = false;    // allure HUD : quitter le jeu
     int options = 0, rang = 0;   // allure HUD : choix à peu d'options, sa position (les pastilles)
     const char* groupe = nullptr;
+    std::string raccourci;       // son raccourci à la manette (« VIEW + HAUT/BAS »)
 };
+Vu voir_ligne(const Ligne& l, bool confirme);
 Vu voir(int vue, int i) {
     Vu v;
     if (vue == V_CLAVIER) {
@@ -1758,7 +1993,10 @@ Vu voir(int vue, int i) {
         return v;
     }
     const std::vector<int> lv = lignes_de(vue);
-    const Ligne& l = g_lignes[lv[i]];
+    return voir_ligne(g_lignes[lv[i]], g_confirme && g_sel[vue] == i);
+}
+Vu voir_ligne(const Ligne& l, bool confirme) {
+    Vu v;
     v.genre = l.genre;
     v.large = l.v == &Choix::echelle || l.v == &Choix::hdr_pic;
     v.nom = T(l.nom);
@@ -1815,7 +2053,8 @@ Vu voir(int vue, int i) {
                   T("vsync_cadence_2") + std::to_string((int)std::lround(ecran)) + " Hz.";
     }
     if (l.genre == G_PAGE && l.ouvre == V_CLAVIER) v.valeur = T(defaut_clavier() ? "defaut" : "perso_f");
-    if (l.genre == G_ACTION && g_confirme && g_sel[vue] == i) v.valeur = T("confirmer"), v.alerte = true;
+    if (l.genre == G_ACTION && confirme) v.valeur = T("confirmer"), v.alerte = true;
+    if (const int r = rac_de(l); r >= 0 && settings().shortcut[r]) v.raccourci = texte_raccourci(settings().shortcut[r]);
     if (l.v == &Choix::volume && !g_volume_garde) v.aide += std::string(" ") + T("volume_partie");
     return v;
 }
@@ -1873,7 +2112,8 @@ controls::Disposition disposition() {
     auto court = [](int a) { return a < 10 ? nom_bouton(a) : std::string(T(("c_" + std::to_string(a)).c_str())); };
     bool montre[Settings::PAD_NB] = {};
     for (int n = 0; n < 2 * C_PAR_COTE; n++)
-        if (const int a = action_de(entree_de_case(style, C_GAUCHE + n)); a >= 0) d.envoie[n] = court(a), montre[a] = true;
+        if (const int a = action_de(entree_de_case(style, C_GAUCHE + n)); a >= 0)
+            d.envoie[n] = court(a), d.action[n] = nom_action(a), montre[a] = true;
     for (int a = 0; a < Settings::PAD_NB; a++)
         if (!montre[a] && settings().pad[a])
             d.aussi += (d.aussi.empty() ? std::string(T("aussi")) : std::string(", ")) + nom_entree(settings().pad[a]) + " → " + court(a);
@@ -1915,8 +2155,13 @@ Vu voir_case() {
     } else {
         const int e = entree_de_case(style_dessine(), sel), a = action_de(e);
         v.attend = g_attente == 1;
-        if (v.attend)
+        const std::string fait = a >= 0 ? nom_action(a, "_aide") : std::string();
+        if (v.attend && !fait.empty())
+            v.aide = T("attend_action") + fait + " (Switch " + nom_bouton(a) + ")" + T("attend_fin");
+        else if (v.attend)
             v.aide = (a >= 0 ? T("attend") + nom_bouton(a) : std::string(T("attend_rien"))) + T("attend_fin");
+        else if (!fait.empty())
+            v.aide = nom_sur_manette(e) + (g_fr ? " : " : ": ") + fait + T("envoie_action") + nom_bouton(a) + T("envoie_action_suite");
         else
             v.aide = nom_sur_manette(e) + (a >= 0 ? T("envoie") + nom_bouton(a) + T("envoie_suite") : std::string(T("envoie_rien")));
     }
@@ -1929,8 +2174,11 @@ void dessiner_menu(ui::Ctx& c) {
     const float s = c.s, w = c.w, h = c.h;
     g_zones.clear();
     const int v0 = c.d->VtxBuffer.Size;   // fenêtre de sortie : tout le menu passe au rouge à partir d'ici
-    // aperçu : ni voile ni panneau (ce qui est dessiné jusqu'à la ligne réglée est découpé à rien)
-    if (g_apercu) c.d->PushClipRect(ImVec2(0, 0), ImVec2(0, 0));
+    // aperçu, et ligne montrée après un raccourci : ni voile ni panneau (ce qui est dessiné jusqu'à la ligne réglée est
+    // découpé à rien)
+    const bool apres_raccourci = !g_ouvert && g_rac_montre >= 0;
+    const bool seule = g_apercu || apres_raccourci;
+    if (seule) c.d->PushClipRect(ImVec2(0, 0), ImVec2(0, 0));
     c.d->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), kVoile);
     const float marge = std::max(12 * s, h * 0.03f), bord = 26 * s;
     const float pw = std::min(w - 2 * marge, 1060 * s);
@@ -2024,9 +2272,11 @@ void dessiner_menu(ui::Ctx& c) {
         const ImU32 col = v.eteinte ? kEteint : v.alerte || v.attend ? (dalle ? kEncre : kAmbre) : dalle ? kEncre : kVertPale;
         // la pastille de la ligne : redémarrer (changée), au lancement (pas changée), direct (vaut tout de suite)
         auto pastille = [&](float xd) {
-            if (v.relance) puce(xd, ym, T("puce_relance"), 1, dalle);
-            else if (v.demande && choisi) puce(xd, ym, T("puce_demande"), 2, dalle);   // sur la ligne choisie seulement
-            else if (v.vif && choisi) puce(xd, ym, T("puce_vif"), 0, dalle);
+            float lp = 0;
+            if (v.relance) lp = puce(xd, ym, T("puce_relance"), 1, dalle);
+            else if (v.demande && choisi) lp = puce(xd, ym, T("puce_demande"), 2, dalle);   // sur la ligne choisie seulement
+            else if (v.vif && choisi) lp = puce(xd, ym, T("puce_vif"), 0, dalle);
+            if (!v.raccourci.empty() && !seule) puce(lp > 0 ? xd - lp - 6 * s : xd, ym, v.raccourci.c_str(), 2, dalle);
         };
         if (v.genre == G_CURSEUR) {
             const float fl = 16 * s, piste = 190 * s, ep = 1 * s;
@@ -2091,20 +2341,31 @@ void dessiner_menu(ui::Ctx& c) {
             pastille(xg - 14 * s);
         }
     };
-    if (g_apercu) {   // la ligne réglée seule, centrée en bas de l'écran, et comment revenir
+    if (seule) {   // la ligne réglée seule, centrée en bas de l'écran, et comment revenir ou continuer
         c.d->PopClipRect();
         g_zones.clear();
-        const std::vector<int> lv = lignes_de(g_vue);
-        sel = std::clamp(sel, 0, std::max(0, (int)lv.size() - 1));
-        g_reglage_position = g_vue == V_GRAPHISMES && g_lignes[lv[sel]].v == &Choix::position;
-        const Vu vu = voir(g_vue, sel);
+        Vu vu;
+        if (apres_raccourci) {
+            vu = voir_ligne(g_lignes[g_rac_montre], false);
+        } else {
+            const std::vector<int> lv = lignes_de(g_vue);
+            sel = std::clamp(sel, 0, std::max(0, (int)lv.size() - 1));
+            g_reglage_position = g_vue == V_GRAPHISMES && g_lignes[lv[sel]].v == &Choix::position;
+            vu = voir(g_vue, sel);
+        }
         // plus large si le nom toucherait la pastille d'un curseur (« Résolution de rendu » et « DIRECT »)
         const float puce_x = 240 * s - taille_de(c.f.code, 10 * s, T("puce_vif")).x - 12 * s;
         const float manque = vu.genre == G_CURSEUR ? std::max(0.0f, bord + taille_de(c.f.texte, px, vu.nom.c_str()).x + 12 * s - puce_x) : 0;
         const float lg = std::min(733 * s + manque, w - 2 * marge);
         const float xa = std::floor((w - lg) * 0.5f), ya = std::floor(h - 53 * s - h_ligne);
-        ligne(vu, sel, xa, xa + lg, ya, true);
-        const Invite v[] = {{kGaucheDroite, T("i_changer")}, {kRetour, T("i_retour"), T("t_echap")}};
+        ligne(vu, 0, xa, xa + lg, ya, true);
+        Invite v[] = {{kGaucheDroite, T("i_changer")}, {kRetour, T("i_retour"), T("t_echap")}};
+        static std::string tenu;
+        if (apres_raccourci) {
+            tenu = nom_sur_manette(raccourci::entree_du_code(g_rac_montre_code));
+            v[0] = {kTouche_, T("rac_maintenir"), tenu.c_str()};
+            v[1] = {raccourci::axe_du_code(g_rac_montre_code) ? kGaucheDroite : kHautBas, T("i_changer")};
+        }
         const float ipx = 12 * s, iw = invites(c, ImVec2(0, 0), v, 2, ipx, false), ih = ipx + 10 * s;
         const ImVec2 pa(std::floor((w - iw) * 0.5f), ya + h_ligne + 8 * s);
         c.d->AddRectFilled(pa - ImVec2(10 * s, 4 * s), pa + ImVec2(iw + 10 * s, ih + 4 * s), kFond, 3 * s);
@@ -2252,6 +2513,15 @@ void dessiner_menu(ui::Ctx& c) {
             note = choisie.vif ? std::string(T("vif_note")) + "   ·   " + T("tourne") : T("tourne");
             if (choisie.vif) note_col = kSignal;
         }
+        if (const Ligne* l = g_rac_deplace >= 0 ? ligne_choisie() : nullptr; l && rac_de(*l) == g_rac_deplace_pour) {
+            for (const Ligne& o : g_lignes)
+                if (rac_de(o) == g_rac_deplace) {
+                    note = texte_raccourci(settings().shortcut[g_rac_deplace_pour]) + T("rac_deplace") + voir_ligne(o, false).nom +
+                           T("rac_deplace_suite");
+                    note_col = kAmbre;
+                    break;
+                }
+        }
         // allure HUD : dans Graphismes et Jeu, le nom de la ligne en capitales dans la colonne du rail, l'aide à côté
         const bool etiquette = (g_vue == V_GRAPHISMES || g_vue == V_JEU) && !choisie.nom.empty();
         const float decal = etiquette ? 128 * s - bord + 12 * s : 0;
@@ -2295,6 +2565,11 @@ void dessiner_menu(ui::Ctx& c) {
             v.push_back({kHautBas, T("i_choisir")});
             if ((choisie.genre == G_CHOIX || choisie.genre == G_CURSEUR) && !choisie.eteinte) v.push_back({kGaucheDroite, T("i_changer")});
             if (choisie.genre >= G_PAGE || g_vue == V_CLAVIER) v.push_back({kValider, T("i_valider"), entree});
+            static std::string bouton_rac;
+            if (g_pad_dernier && raccourci_possible(ligne_choisie())) {
+                bouton_rac = nom_sur_manette(entree_raccourci());
+                v.push_back({kTouche_, T("i_raccourci"), bouton_rac.c_str()});
+            }
             if (!page) v.push_back({kOnglets, T("i_onglet")});
             v.push_back({kRetour, T(page || dans ? "i_retour" : "i_fermer"), echap});
         }
@@ -2353,6 +2628,42 @@ void dessiner_menu(ui::Ctx& c) {
         }
     }
 
+    // ---- fenêtre « Raccourci » : ce qu'il faut faire, le raccourci en place, pourquoi un essai n'a pas été pris
+    if (g_capture >= 0) {
+        const Ligne& l = g_lignes[g_capture];
+        const int code = settings().shortcut[rac_de(l)];
+        c.d->AddRectFilled(a, b, rvb(0x000000, 140));
+        const float pad = 26 * s, largeur = std::min(600 * s, pw - 2 * bord), dedans = largeur - 2 * pad;
+        const std::string titre = maj(std::string(T("rac_titre")) + "  ·  " + voir_ligne(l, false).nom);
+        const std::string quoi = T("rac_tenir") + noms_tenables() + T("rac_tenir_suite");
+        const std::string etat = code ? T("rac_actuel") + texte_raccourci(code) : std::string(T("rac_aucun"));
+        struct Bloc { const char* t; float px; ImU32 col; float apres; };
+        const Bloc blocs[] = {{quoi.c_str(), 17 * s, kTexte, 6 * s},
+                              {T("rac_paire"), 14 * s, kGris, 4 * s},
+                              {T("rac_court"), 14 * s, kGris, 14 * s},
+                              {etat.c_str(), 15 * s, kVertPale, 6 * s},
+                              {g_capture_note.empty() ? nullptr : g_capture_note.c_str(), 15 * s, kAmbre, 0}};
+        float haut = 0;
+        for (const Bloc& bl : blocs)
+            if (bl.t) haut += paragraphe(c, c.f.texte, bl.px, ImVec2(0, 0), 0, bl.t, dedans, false) + bl.apres;
+        const float h_titre = 40 * s, h_pied = 40 * s, fh = pad + h_titre + haut + h_pied + pad;
+        const ImVec2 fa(std::floor((a.x + b.x - largeur) * 0.5f), std::floor((a.y + b.y - fh) * 0.5f)), fb(fa.x + largeur, fa.y + fh);
+        rect_coupe(c.d, fa, fb, 14 * s, 0b0101, kFond);
+        rect_coupe(c.d, fa, fb, 14 * s, 0b0101, kVert, false, std::max(1.0f, 1.5f * s));
+        const float tpx = taille_qui_tient(c.f.titre, 22 * s, 12 * s, s, dedans, titre.c_str());
+        texte_milieu(c, c.f.titre, tpx, fa.x + pad, fa.y + pad + 12 * s, kBlanc, titre.c_str());
+        float yy = fa.y + pad + h_titre;
+        for (const Bloc& bl : blocs)
+            if (bl.t) yy += paragraphe(c, c.f.texte, bl.px, ImVec2(fa.x + pad, yy), bl.col, bl.t, dedans) + bl.apres;
+        static std::string bouton;
+        bouton = nom_sur_manette(entree_raccourci());
+        std::vector<Invite> v;
+        if (code) v.push_back({kTouche_, T("i_retirer"), bouton.c_str()});
+        v.push_back({kRetour, T("i_retour"), T("t_echap")});
+        const float ipx = 14 * s, iw = invites(c, ImVec2(0, 0), v.data(), (int)v.size(), ipx, false);
+        invites(c, ImVec2(fb.x - pad - iw, fb.y - pad - ipx - 10 * s), v.data(), (int)v.size(), ipx, true);
+    }
+
     // ---- souris : la ligne sous le curseur est choisie quand il bouge (jamais pendant une attente)
     float mx, my;
     if (hote::souris(&mx, &my) && (std::fabs(mx - g_souris_x) > 1 || std::fabs(my - g_souris_y) > 1)) {
@@ -2361,7 +2672,7 @@ void dessiner_menu(ui::Ctx& c) {
         if (!premier && g_alerte) {
             for (const Zone& z : g_zones)
                 if (z.genre == Z_ALERTE && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y) g_alerte_sel = z.i;
-        } else if (!premier && !g_attente && !g_essai && g_tire < 0) {   // pendant qu'un curseur est tiré, la ligne ne change pas
+        } else if (!premier && !g_attente && !g_essai && g_tire < 0 && g_capture < 0) {   // pendant qu'un curseur est tiré, la ligne ne change pas
             for (const Zone& z : g_zones)
                 if ((z.genre == Z_LIGNE || z.genre == Z_CASE) && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y &&
                     (sel != z.i || (g_vue == V_CONTROLES && !g_dans))) {
@@ -2399,6 +2710,42 @@ void dessiner_compteur(ui::Ctx& c) {
     c.d->AddRectFilled(a, b, opacite(kFond, 200), 4 * s);
     texte_milieu(c, c.f.gras, px, a.x + pad_x, a.y + hh * 0.5f, kVert, t);
     if (u[0]) texte_milieu(c, c.f.texte, px2, a.x + pad_x, a.y + hh + h2 * 0.5f - 2 * s, kVertPale, u);
+}
+
+// bouton de raccourci maintenu (demande de David, 2026-12-05) : en bas au centre, ce que la croix règle avec lui, et la
+// valeur en place
+void dessiner_tenus(ui::Ctx& c, uint32_t tenus) {
+    using namespace ui;
+    const float s = c.s;
+    std::vector<std::string> textes;   // gardés le temps du dessin : les invites n'en ont que les adresses
+    textes.reserve(2 * Settings::RA_NB + Settings::P_NB);
+    std::vector<Invite> v;
+    for (int e = 1; e < Settings::P_NB; e++) {
+        if (!(tenus >> e & 1)) continue;
+        bool nomme = false;
+        for (const int axe : {raccourci::HAUT_BAS, raccourci::GAUCHE_DROITE})
+            for (const Ligne& l : g_lignes) {
+                const int r = rac_de(l);
+                if (r < 0 || settings().shortcut[r] != raccourci::code(e, axe)) continue;
+                if (!nomme) {
+                    textes.push_back(nom_sur_manette(e));
+                    v.push_back({kTouche_, T("rac_maintenir"), textes.back().c_str()});
+                    nomme = true;
+                }
+                const Vu vu = voir_ligne(l, false);
+                textes.push_back(vu.nom + "  " + vu.valeur);
+                v.push_back({axe == raccourci::HAUT_BAS ? kHautBas : kGaucheDroite, textes.back().c_str()});
+            }
+    }
+    if (v.empty()) return;
+    float px = 15 * s;
+    while (px > 9 * s && invites(c, ImVec2(0, 0), v.data(), (int)v.size(), px, false) > c.w - 48 * s) px -= s;
+    const float iw = invites(c, ImVec2(0, 0), v.data(), (int)v.size(), px, false), ih = px + 10 * s;
+    const ImVec2 p(std::floor((c.w - iw) * 0.5f), std::floor(c.h - ih - 22 * s));
+    const ImVec2 a = p - ImVec2(14 * s, 8 * s), b = p + ImVec2(iw + 14 * s, ih + 8 * s);
+    rect_coupe(c.d, a, b, 10 * s, 0b0101, kFond);
+    rect_coupe(c.d, a, b, 10 * s, 0b0101, kTrait, false, std::max(1.0f, s));
+    invites(c, p, v.data(), (int)v.size(), px, true);
 }
 
 void dessiner_rappel(ui::Ctx& c) {
@@ -2464,6 +2811,19 @@ void manette(uint32_t entrees, int32_t lx, int32_t ly) {
 void manette_brut(const Brut& b) {
     std::lock_guard<std::mutex> lk(g_brut_mx);
     g_brut = b;
+}
+uint32_t raccourcis(uint32_t entrees, bool lue) {
+    std::lock_guard<std::mutex> lk(g_rac_mx);
+    uint64_t actifs = g_rac_actifs.load(std::memory_order_relaxed);
+    if (actifs)   // un bouton à qui le joueur a donné une action pressée du jeu ne se tient plus
+        for (int e = 1; e < Settings::P_NB; e++)
+            if (raccourci::tenable(e) && !tenable_ici(e))
+                actifs &= ~(raccourci::bit_du_code(raccourci::code(e, 0)) | raccourci::bit_du_code(raccourci::code(e, 1)));
+    const bool libre = lue && !ouvert() && !g_relache.load(std::memory_order_relaxed);
+    const auto t = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    const uint32_t vues = g_rac_suivi.lire(entrees, actifs, (uint64_t)t.count(), libre, g_rac_pas);
+    g_rac_tenus.store(g_rac_suivi.maintenus((uint64_t)t.count()), std::memory_order_relaxed);
+    return vues;
 }
 bool masquer(bool neutre) {
     if (g_ouvert.load(std::memory_order_relaxed) || g_demarrage.load(std::memory_order_relaxed)) return true;
@@ -2605,7 +2965,7 @@ bool a_dessiner() {
             touche_menu(e);
         } else if (e.type == Ev::CLIC) {
             clic_menu(e.n);
-        } else if (e.type == Ev::MOLETTE && !g_attente && !g_essai) {   // la molette fait défiler les lignes
+        } else if (e.type == Ev::MOLETTE && !g_attente && !g_essai && g_capture < 0) {   // la molette fait défiler les lignes
             apercu_fin();
             const int n = nb_lignes(g_vue);
             if (g_vue == V_CONTROLES && !g_dans) g_section = std::clamp(g_section - e.n, 0, SEC_NB - 1);
@@ -2631,7 +2991,28 @@ bool a_dessiner() {
         std::chrono::duration<double>(std::chrono::steady_clock::now() - g_apercu_t).count() > kApercuPose)
         appliquer_curseurs();
 #endif
-    return g_ouvert || settings().show_fps || rappel_visible();
+    {   // raccourcis : les pas demandés pendant la partie
+        std::vector<raccourci::Pas> pas;
+        {
+            std::lock_guard<std::mutex> lk(g_rac_mx);
+            pas.swap(g_rac_pas);
+        }
+        if (!g_ouvert && !g_demarrage)
+            for (const raccourci::Pas& p : pas) appliquer_pas(p);
+    }
+    if (g_rac_montre >= 0) {   // la ligne reste un moment, puis le réglage est écrit
+        const double age = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_rac_t).count();
+#ifdef __APPLE__
+        if (age > kApercuPose) appliquer_curseurs();
+#endif
+        if (age > kRacDuree) {
+            g_rac_montre = -1;
+            enregistrer();
+        }
+    }
+    const bool liste = !g_ouvert && !g_demarrage && g_rac_tenus.load(std::memory_order_relaxed);
+    if (liste && g_rac_montre < 0) g_c.plein_ecran = hote::plein_ecran(), g_c.volume = audio_out::volume();
+    return g_ouvert || g_rac_montre >= 0 || liste || settings().show_fps || rappel_visible();
 }
 
 void dessiner(float w, float h) {
@@ -2645,7 +3026,13 @@ void dessiner(float w, float h) {
     if (settings().show_fps) dessiner_compteur(c);
     if (g_ouvert) dessiner_menu(c);
     else if (g_demarrage) dessiner_demarrage(c);
-    else if (rappel_visible()) dessiner_rappel(c);
+    else if (g_rac_montre >= 0) {
+        c.pad = true;
+        dessiner_menu(c);   // la ligne réglée seule
+    } else if (const uint32_t tenus = g_rac_tenus.load(std::memory_order_relaxed)) {
+        c.pad = true;
+        dessiner_tenus(c, tenus);
+    } else if (rappel_visible()) dessiner_rappel(c);
     if (g_ouvert && g_reglage_position) {   // mire de la position de la déchirure : une couleur par image
         static unsigned n = 0;
         const ImU32 col = ++n & 1 ? ui::rvb(0x3DFF86) : ui::rvb(0x0A5A2C);

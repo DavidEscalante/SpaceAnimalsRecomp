@@ -47,6 +47,9 @@ struct Brut {
     int32_t lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
 };
 void manette_brut(const Brut& b);
+// Raccourcis (menu_raccourcis.h) : à chaque lecture, avant de donner les boutons au jeu. `entrees` comme manette(),
+// `lue` : la manette est lue (fenêtre active). Rend les entrées que le jeu doit voir.
+uint32_t raccourcis(uint32_t entrees, bool lue);
 
 // ---- présentation (menu_vk.cpp, fil qui présente) ----
 // Une fois par image présentée : entrées traitées ; vrai s'il y a quelque chose à dessiner (menu ouvert, compteur

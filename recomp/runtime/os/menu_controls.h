@@ -39,6 +39,7 @@ struct Disposition {
     std::string choix_style;       // « Auto (PlayStation) »
     std::string nom_style;         // « Manette »
     std::string envoie[16];        // par case (C_GAUCHE + n) : nom court du bouton de la Switch, vide : aucun
+    std::string action[16];        // par case : ce que le jeu fait de ce bouton, vide : il n'en annonce rien
     std::string aussi;             // boutons de la Switch donnés à d'autres entrées (palettes…), vide sinon
     std::string remettre;          // « Remettre par défaut »
     std::string essayer;           // « Essayer la manette »

@@ -90,6 +90,8 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
     }
     for (int i = 0; i < Settings::PAD_NB; i++)
         v.push_back({std::string("pad_") + kNomsActions[i], PAD_ENTREES[std::min<int>(s.pad[i], Settings::P_NB - 1)]});
+    for (int i = 0; i < Settings::RA_NB; i++)
+        v.push_back({std::string("shortcut_") + kRaccourcis[i], raccourci_texte(s.shortcut[i])});
     return v;
 }
 
