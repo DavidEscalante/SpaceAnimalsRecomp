@@ -65,8 +65,10 @@ R"(
 ; HDR (experimental). auto: on macOS, when the screen is in HDR at start. true or false to force it.
 hdr = auto
 
-; Invites du jeu : true = les boutons montrés sont ceux de votre manette (PlayStation ou Xbox) ; false = ceux de la Switch.
-; In-game prompts: true = the buttons shown are your controller's (PlayStation or Xbox); false = the Switch's.
+; Invites du jeu : true = elles montrent ce que vous utilisez (touches et souris, ou boutons de votre manette PlayStation
+; ou Xbox) ; false = les boutons de la Switch.
+; In-game prompts: true = they show what you are using (keys and mouse, or your PlayStation or Xbox buttons); false =
+; the Switch's buttons.
 )"
 #ifdef __APPLE__   // actif d'office sous macOS (settings.h)
 "prompt_icons = true\n"
@@ -235,6 +237,15 @@ const char* const kClePilotage = R"(
 ; when no action has these keys. F9 (mouse_release) frees the cursor.
 mouse_steer = true
 mouse_steer_center = quick
+)";
+
+// macOS : souris verticale inversée (2026-12-04)
+const char* const kClePilotageInverse = R"(
+; Souris qui pilote : true (par défaut), souris vers le haut pousse le stick vers le bas ; false : vers le haut.
+; Vaut aussi dans les menus du jeu, où la souris agit comme le stick.
+; Mouse steering: true (default), moving the mouse up pushes the stick down; false: up. This also applies in the
+; game's menus, where the mouse acts as the stick.
+mouse_steer_invert_y = true
 )";
 
 // Apparu après la 1.0.3 (FSR d'AMD, 2026-11-12)
@@ -563,6 +574,10 @@ void apply(const std::string& key, const std::string& val, const char* src) {
             HLOG("cfg", "%s: mouse_steer is only written for macOS for now: off", src);
         }
 #endif
+    } else if (k == "mouse_steer_invert_y") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.mouse_steer_invert_y = b;
+        else HLOG("cfg", "%s: mouse_steer_invert_y = '%s' invalid (true or false): ignored", src, v.c_str());
     } else if (k == "mouse_steer_center") {
         const std::string m = lower(trim(v));
         if (m == "off") g_settings.mouse_steer_center = 0;
@@ -722,6 +737,7 @@ void load_file(const std::string& path, bool create) {
             fputs(kCleSouris, w);
 #ifdef __APPLE__
             fputs(kClePilotage, w);
+            fputs(kClePilotageInverse, w);
             fputs(kCleBalayage, w);
             fputs(kCleDemarrage, w);
 #endif
@@ -769,6 +785,7 @@ void load_file(const std::string& path, bool create) {
         if (!vues.count("mouse_keyboard")) ajout += kCleSouris;
 #ifdef __APPLE__
         if (!vues.count("mouse_steer")) ajout += kClePilotage;
+        if (!vues.count("mouse_steer_invert_y")) ajout += kClePilotageInverse;
         if (!vues.count("vsync")) ajout += kCleBalayage;
         if (!vues.count("start_screen")) ajout += kCleDemarrage;
         if (!vues.count("metalfx")) ajout += kCleMetalfx;
@@ -991,8 +1008,9 @@ void settings_init(int argc, char** argv) {
              nom(s.mouse_buttons[4]), nom(s.mouse_buttons[5]), nom(s.mouse_buttons[6]), s.mouse_release);
     }
     if (s.mouse_steer && !s.mouse_keyboard)
-        HLOG("cfg", "mouse steering: the mouse moves a virtual left stick at %d %%, return to centre %s", s.mouse_speed,
-             s.mouse_steer_center == 0 ? "off" : s.mouse_steer_center == 2 ? "quick" : "slow");
+        HLOG("cfg", "mouse steering: the mouse moves a virtual left stick at %d %%, return to centre %s, up/down %s",
+             s.mouse_speed, s.mouse_steer_center == 0 ? "off" : s.mouse_steer_center == 2 ? "quick" : "slow",
+             s.mouse_steer_invert_y ? "inverted" : "normal");
     {   // touches du clavier changées par le joueur (page Contrôles du launcher)
         const Settings defaut;
         int n = 0;

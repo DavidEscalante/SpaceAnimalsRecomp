@@ -137,16 +137,17 @@ the flat planet pictures of the title screen and the Corneria intro are widened 
 **F1 → Controls** shows your controller (PlayStation, Xbox or Nintendo, detected or chosen) and lets you remap its
 buttons, shape each stick and set where the triggers register.
 
-With a PlayStation or Xbox controller, the game's own button prompts show **your** buttons (✕ ○ □ △, L1, LT…), following
-your remapping; the icons are drawn by the port. **F1 → Game → Button prompts** switches back to the Switch icons
-(`prompt_icons` in recomp.ini).
+The game's own button prompts show what you are using, and switch as you go: after a key or a click, the **keys and
+mouse buttons** that do each action; after a gamepad button or a clear stick push, **your** PlayStation or Xbox buttons
+(✕ ○ □ △, L1, LT…). Both follow your remapping, and the icons are drawn by the port. Stick pictures are not changed.
+**F1 → Game → Button prompts** switches back to the Switch icons (`prompt_icons` in recomp.ini).
 
 - Stick response: Original (as before), Precise, Linear, Quick or **Custom**, a curve you draw with three points (the
   game's input at a quarter, half and three quarters of the stick's travel), with an adjustable deadzone and outer limit.
 - **Mouse** (F1 → Controls → Keys · Mouse; on macOS **Steer the ship** with a **Quick** return to centre is the default):
   - **Steer the ship** (takes effect at once): the mouse pushes the left stick, so you fly in every view. Left click
     fires, right click bombs, middle click changes view, the wheel somersaults (up) and U-turns (down), Left Shift
-    boosts, Space brakes, Q / E tilt. Sensitivity and how the stick returns to the centre are set next to it.
+    boosts, Space brakes, Q / E tilt. Sensitivity and how the stick returns to the centre are set next to it. Up and down are inverted (mouse up, stick down), in the game's menus too; **Invert up/down** turns that off.
   - **Game's aiming** (from the next launch): the mouse stands in for a Joy-Con 2 laid on the table, and the game
     switches to its own mouse aiming, in first-person view, when it moves.
 

@@ -3,6 +3,7 @@
 // à la taille de chaque niveau de la texture. Comme dans les textures du jeu, couleur = alpha encodé en sRGB.
 #include "prompt_icons.h"
 
+#include "menu.h"   // hote::nom_touche
 #include "settings.h"
 
 #include <algorithm>
@@ -16,9 +17,10 @@ namespace hos {
 namespace prompt_icons {
 namespace {
 
-enum { PLAYSTATION = 1, XBOX = 2 };
+enum { PLAYSTATION = 1, XBOX = 2, CLAVIER = 4 };
 
 std::atomic<int> g_manette{0};
+std::atomic<int> g_appareil{-1};   // dernier appareil utilisé : 0 manette, 1 clavier et souris, -1 aucun encore
 
 // textures des invites du jeu : empreinte de la source, taille, action de la Switch (Settings::K_*) montrée
 struct Icone {
@@ -59,6 +61,9 @@ const Icone* trouver(uint64_t empreinte, uint32_t w, uint32_t h) {
 
 int famille() {
     if (!settings().prompt_icons) return 0;
+    // le clavier et la souris : après leur dernier usage, ou tant que rien n'a servi et qu'aucune manette n'est branchée
+    const int appareil = g_appareil.load(std::memory_order_relaxed);
+    if (appareil == 1 || (appareil < 0 && !g_manette.load(std::memory_order_relaxed))) return CLAVIER;
     const int choix = settings().controller_style;
     const int f = choix ? choix : g_manette.load(std::memory_order_relaxed);
     return f == PLAYSTATION || f == XBOX ? f : 0;
@@ -124,6 +129,43 @@ Lettre lettre(char c) {
     case '3': return {0.6f, {{{0.04f, 0.1f}, {0.19f, 0}, {0.41f, 0}, {0.55f, 0.11f}, {0.55f, 0.33f}, {0.43f, 0.46f}, {0.2f, 0.47f}},
                               {{0.43f, 0.46f}, {0.59f, 0.61f}, {0.6f, 0.85f}, {0.44f, 1}, {0.18f, 1}, {0.02f, 0.9f}}}};
     case '4': return {0.64f, {{{0.48f, 1}, {0.48f, 0}, {0, 0.69f}, {0.64f, 0.69f}}}};
+    case 'C': return {0.66f, {{{0.64f, 0.14f}, {0.5f, 0.02f}, {0.34f, 0}, {0.16f, 0.05f}, {0.04f, 0.22f}, {0, 0.5f}, {0.04f, 0.78f}, {0.16f, 0.95f}, {0.34f, 1}, {0.5f, 0.98f}, {0.64f, 0.86f}}}};
+    case 'E': return {0.56f, {{{0.56f, 0}, {0, 0}, {0, 1}, {0.56f, 1}}, {{0, 0.49f}, {0.46f, 0.49f}}}};
+    case 'F': return {0.54f, {{{0.54f, 0}, {0, 0}, {0, 1}}, {{0, 0.49f}, {0.44f, 0.49f}}}};
+    case 'G': return {0.68f, {{{0.66f, 0.14f}, {0.52f, 0.02f}, {0.35f, 0}, {0.16f, 0.06f}, {0.04f, 0.23f}, {0, 0.5f}, {0.04f, 0.78f}, {0.17f, 0.95f}, {0.36f, 1}, {0.55f, 0.96f}, {0.68f, 0.86f}, {0.68f, 0.56f}, {0.4f, 0.56f}}}};
+    case 'H': return {0.64f, {{{0, 0}, {0, 1}}, {{0.64f, 0}, {0.64f, 1}}, {{0, 0.5f}, {0.64f, 0.5f}}}};
+    case 'I': return {0.04f, {{{0.02f, 0}, {0.02f, 1}}}};
+    case 'J': return {0.5f, {{{0.5f, 0}, {0.5f, 0.78f}, {0.42f, 0.95f}, {0.26f, 1}, {0.1f, 0.95f}, {0, 0.8f}}}};
+    case 'K': return {0.62f, {{{0, 0}, {0, 1}}, {{0.6f, 0}, {0, 0.62f}}, {{0.22f, 0.42f}, {0.62f, 1}}}};
+    case 'N': return {0.66f, {{{0, 1}, {0, 0}, {0.66f, 1}, {0.66f, 0}}}};
+    case 'O': return {0.74f, {{{0.37f, 0}, {0.56f, 0.05f}, {0.69f, 0.22f}, {0.74f, 0.5f}, {0.69f, 0.78f}, {0.56f, 0.95f}, {0.37f, 1}, {0.18f, 0.95f}, {0.05f, 0.78f}, {0, 0.5f}, {0.05f, 0.22f}, {0.18f, 0.05f}, {0.37f, 0}}}};
+    case 'Q': return {0.76f, {{{0.37f, 0}, {0.56f, 0.05f}, {0.69f, 0.22f}, {0.74f, 0.5f}, {0.69f, 0.78f}, {0.56f, 0.95f}, {0.37f, 1}, {0.18f, 0.95f}, {0.05f, 0.78f}, {0, 0.5f}, {0.05f, 0.22f}, {0.18f, 0.05f}, {0.37f, 0}}, {{0.45f, 0.7f}, {0.76f, 1.02f}}}};
+    case 'U': return {0.66f, {{{0, 0}, {0, 0.7f}, {0.08f, 0.9f}, {0.22f, 0.99f}, {0.33f, 1}, {0.44f, 0.99f}, {0.58f, 0.9f}, {0.66f, 0.7f}, {0.66f, 0}}}};
+    case 'V': return {0.72f, {{{0, 0}, {0.36f, 1}, {0.72f, 0}}}};
+    case 'W': return {0.96f, {{{0, 0}, {0.23f, 1}, {0.48f, 0.25f}, {0.73f, 1}, {0.96f, 0}}}};
+    case 'Z': return {0.64f, {{{0.02f, 0}, {0.62f, 0}, {0, 1}, {0.64f, 1}}}};
+    case '0': return {0.58f, {{{0.29f, 0}, {0.46f, 0.07f}, {0.56f, 0.28f}, {0.58f, 0.5f}, {0.56f, 0.72f}, {0.46f, 0.93f}, {0.29f, 1}, {0.12f, 0.93f}, {0.02f, 0.72f}, {0, 0.5f}, {0.02f, 0.28f}, {0.12f, 0.07f}, {0.29f, 0}}}};
+    case '5': return {0.6f, {{{0.56f, 0}, {0.08f, 0}, {0.05f, 0.46f}, {0.2f, 0.39f}, {0.38f, 0.39f}, {0.54f, 0.49f}, {0.6f, 0.69f}, {0.54f, 0.89f}, {0.38f, 1}, {0.18f, 1}, {0.02f, 0.9f}}}};
+    case '6': return {0.61f, {{{0.52f, 0.05f}, {0.36f, 0}, {0.18f, 0.08f}, {0.05f, 0.3f}, {0, 0.62f}, {0.07f, 0.88f}, {0.24f, 1}, {0.42f, 0.99f}, {0.56f, 0.87f}, {0.61f, 0.69f}, {0.55f, 0.52f}, {0.4f, 0.43f}, {0.22f, 0.43f}, {0.07f, 0.53f}, {0.01f, 0.66f}}}};
+    case '7': return {0.6f, {{{0, 0}, {0.6f, 0}, {0.2f, 1}}}};
+    case '8': return {0.6f, {{{0.3f, 0}, {0.5f, 0.06f}, {0.55f, 0.23f}, {0.47f, 0.4f}, {0.3f, 0.47f}, {0.13f, 0.4f}, {0.05f, 0.23f}, {0.1f, 0.06f}, {0.3f, 0}}, {{0.3f, 0.47f}, {0.52f, 0.55f}, {0.6f, 0.73f}, {0.52f, 0.93f}, {0.3f, 1}, {0.08f, 0.93f}, {0, 0.73f}, {0.08f, 0.55f}, {0.3f, 0.47f}}}};
+    case '9': return {0.61f, {{{0.6f, 0.34f}, {0.54f, 0.47f}, {0.39f, 0.57f}, {0.21f, 0.57f}, {0.06f, 0.48f}, {0, 0.31f}, {0.05f, 0.13f}, {0.19f, 0.01f}, {0.37f, 0}, {0.54f, 0.12f}, {0.61f, 0.38f}, {0.56f, 0.7f}, {0.43f, 0.92f}, {0.25f, 1}, {0.09f, 0.95f}}}};
+    case '-': return {0.42f, {{{0, 0.52f}, {0.42f, 0.52f}}}};
+    case '=': return {0.5f, {{{0, 0.37f}, {0.5f, 0.37f}}, {{0, 0.66f}, {0.5f, 0.66f}}}};
+    case '[': return {0.26f, {{{0.26f, 0}, {0, 0}, {0, 1}, {0.26f, 1}}}};
+    case ']': return {0.26f, {{{0, 0}, {0.26f, 0}, {0.26f, 1}, {0, 1}}}};
+    case ';': return {0.1f, {{{0.06f, 0.36f}, {0.06f, 0.38f}}, {{0.07f, 0.84f}, {0.01f, 1.06f}}}};
+    case '\'': return {0.08f, {{{0.04f, 0}, {0.04f, 0.28f}}}};
+    case ',': return {0.1f, {{{0.08f, 0.86f}, {0.01f, 1.08f}}}};
+    case '.': return {0.08f, {{{0.04f, 0.97f}, {0.04f, 0.99f}}}};
+    case '/': return {0.46f, {{{0, 1}, {0.46f, 0}}}};
+    case '\\': return {0.46f, {{{0, 0}, {0.46f, 1}}}};
+    case '`': return {0.22f, {{{0, 0}, {0.2f, 0.24f}}}};
+    case '?': return {0.56f, {{{0.02f, 0.2f}, {0.12f, 0.04f}, {0.29f, 0}, {0.46f, 0.05f}, {0.54f, 0.21f}, {0.48f, 0.38f}, {0.28f, 0.52f}, {0.28f, 0.72f}}, {{0.28f, 0.97f}, {0.28f, 0.99f}}}};
+    // modificateurs d'une combinaison de touches : Maj (flèche creuse), Ctrl (^), Alt (⌥)
+    case '\x01': return {0.74f, {{{0.37f, 0}, {0.74f, 0.45f}, {0.55f, 0.45f}, {0.55f, 1}, {0.19f, 1}, {0.19f, 0.45f}, {0, 0.45f}, {0.37f, 0}}}};
+    case '^': return {0.56f, {{{0, 0.45f}, {0.28f, 0.1f}, {0.56f, 0.45f}}}};
+    case '\x02': return {0.8f, {{{0, 0.15f}, {0.25f, 0.15f}, {0.54f, 0.85f}, {0.8f, 0.85f}}, {{0.5f, 0.15f}, {0.8f, 0.15f}}}};
     default: return {0.4f, {}};
     }
 }
@@ -251,6 +293,164 @@ struct Dessin {
     }
 };
 
+// ---------------------------------------------------------------- l'icône d'une touche ou d'une entrée de la souris
+// Ce qui fait une action au clavier ou à la souris : une entrée de la souris (Settings::M_*), sinon une touche (scancode
+// et modificateurs). Rien : l'icône du jeu reste.
+struct Commande {
+    int souris = -1;
+    unsigned touche = 0;
+};
+Commande commande(int action) {
+    const Settings& s = settings();
+    const bool pilote = s.mouse_steer && !s.mouse_keyboard;
+    Commande c;
+    if (pilote || s.mouse_keyboard) {
+        const int8_t* des = pilote ? s.steer_buttons : s.mouse_buttons;
+        // boutons sous les doigts et molette ; les boutons de côté, que toutes les souris n'ont pas, après les touches
+        for (int m : {(int)Settings::M_GAUCHE, (int)Settings::M_DROIT, (int)Settings::M_MILIEU,
+                      (int)Settings::M_MOLETTE_HAUT, (int)Settings::M_MOLETTE_BAS})
+            if (des[m] == action) {
+                c.souris = m;
+                return c;
+            }
+    }
+    if (pilote) {   // Maj gauche accélère (X), Espace freine (B), si aucune action n'a ces touches (input.cpp)
+        const unsigned sc = action == Settings::K_X ? 0x2Au : action == Settings::K_B ? 0x39u : 0u;
+        bool libre = sc != 0;
+        for (int i = 0; i < Settings::K_NB; i++)
+            if ((s.keys[i] & 0xFFFF) == sc) libre = false;
+        if (libre) {
+            c.touche = sc;
+            return c;
+        }
+    }
+    c.touche = s.keys[action];
+    if (!c.touche && (pilote || s.mouse_keyboard)) {
+        const int8_t* des = pilote ? s.steer_buttons : s.mouse_buttons;
+        for (int m : {(int)Settings::M_ARRIERE, (int)Settings::M_AVANT})
+            if (des[m] == action) c.souris = m;
+    }
+    return c;
+}
+
+// texte court d'une touche écrite en lettres (celle du clavier du joueur)
+std::string texte_touche(unsigned sc) {
+    std::string n = menu::hote::nom_touche(sc);
+    for (char& l : n)
+        if (l >= 'a' && l <= 'z') l = (char)(l - 'a' + 'A');
+    if (n.rfind("KEYPAD ", 0) == 0) n = "K" + n.substr(7);
+    if (n == "DELETE") return "DEL";
+    if (n == "INSERT") return "INS";
+    if (n == "PAGEUP") return "PGU";
+    if (n == "PAGEDOWN") return "PGD";
+    if (n == "CAPSLOCK") return "CAP";
+    std::string r;
+    for (char l : n)
+        if (r.size() < 3 && !lettre(l).traits.empty()) r += l;
+    return r.empty() ? "?" : r;
+}
+
+struct DessinClavier {
+    Commande c;
+    float W = 144, H = 144;
+    Trace t;   // ce qui est découpé dans la touche
+
+    void preparer() {
+        if (c.souris >= 0) return;
+        const P m{W * 0.5f, H * 0.5f};
+        const float x = m.x, y = m.y;
+        const unsigned sc = c.touche & 0xFFFF, mod = c.touche & Settings::MODIF_MASK;
+        t.ep = 11;
+        switch (sc) {
+        case 0x01: t = mot("ESC", m, 50, 108); return;
+        case 0x39: t.ligne({{x - 42, y - 8}, {x - 42, y + 20}, {x + 42, y + 20}, {x + 42, y - 8}}); break;   // Espace
+        case 0x2A: case 0x36:   // Maj
+            t.ligne({{x, y - 40}, {x + 38, y - 2}, {x + 18, y - 2}, {x + 18, y + 36}, {x - 18, y + 36}, {x - 18, y - 2},
+                     {x - 38, y - 2}, {x, y - 40}});
+            break;
+        case 0x1C: case 0xE01C:   // Entrée
+            t.ligne({{x + 34, y - 30}, {x + 34, y + 8}, {x - 32, y + 8}});
+            t.ligne({{x - 12, y - 12}, {x - 34, y + 8}, {x - 12, y + 28}});
+            break;
+        case 0x0E:   // Retour arrière
+            t.ligne({{x - 44, y}, {x - 20, y - 30}, {x + 42, y - 30}, {x + 42, y + 30}, {x - 20, y + 30}, {x - 44, y}});
+            t.ligne({{x - 2, y - 12}, {x + 22, y + 12}});
+            t.ligne({{x - 2, y + 12}, {x + 22, y - 12}});
+            break;
+        case 0x0F:   // Tab
+            t.ligne({{x - 40, y}, {x + 22, y}});
+            t.ligne({{x + 4, y - 20}, {x + 24, y}, {x + 4, y + 20}});
+            t.ligne({{x + 38, y - 26}, {x + 38, y + 26}});
+            break;
+        case 0x1D: case 0xE01D: t.ligne({{x - 30, y + 8}, {x, y - 26}, {x + 30, y + 8}}); break;   // Ctrl
+        case 0x38: case 0xE038:   // Alt
+            t.ligne({{x - 40, y - 22}, {x - 14, y - 22}, {x + 14, y + 22}, {x + 40, y + 22}});
+            t.ligne({{x + 10, y - 22}, {x + 40, y - 22}});
+            break;
+        case 0xE048: case 0xE050: case 0xE04B: case 0xE04D: {   // flèches
+            const float dx = sc == 0xE04B ? -1.0f : sc == 0xE04D ? 1.0f : 0.0f;
+            const float dy = sc == 0xE048 ? -1.0f : sc == 0xE050 ? 1.0f : 0.0f;
+            auto q = [&](float le, float de_cote) { return P{x + dx * le - dy * de_cote, y + dy * le + dx * de_cote}; };
+            t.ep = 13;
+            t.ligne({q(-36, 0), q(36, 0)});
+            t.ligne({q(6, -30), q(38, 0), q(6, 30)});
+            break;
+        }
+        default: {
+            std::string s = texte_touche(sc);
+            if (mod & Settings::MODIF_ALT) s.insert(s.begin(), '\x02');
+            if (mod & Settings::MODIF_SHIFT) s.insert(s.begin(), '\x01');
+            if (mod & Settings::MODIF_CTRL) s.insert(s.begin(), '^');
+            t = mot(s, m, s.size() == 1 ? 72.0f : 54.0f, s.size() == 1 ? 90.0f : 112.0f);
+            break;
+        }
+        }
+    }
+
+    float couverture(P p, float e) const {
+        auto plein = [&](float d) { return std::clamp(0.5f - d / e, 0.0f, 1.0f); };
+        const P m{W * 0.5f, H * 0.5f};
+        if (c.souris < 0) {   // une touche : carré aux coins ronds, son nom découpé
+            const float fond = rectangle(p, m, std::min(66.0f, W * 0.5f - 3), 64, 24, 24, 24, 24);
+            return plein(fond) * (1.0f - plein(t.d(p)));
+        }
+        // la souris en retrait (couleur et opacité suivent la couverture : à 0,34 elle ressortait à moitié), l'entrée pleine
+        constexpr float kRetrait = 0.16f;
+        const float corps = rectangle(p, m, 47, 68, 46, 46, 46, 46);
+        const float molette = rectangle(p, {m.x, m.y - 30}, 9, 21, 9, 9, 9, 9);
+        const float fente = rectangle(p, {m.x, m.y - 30}, 15, 27, 15, 15, 15, 15);
+        const bool dans_haut = p.y < m.y - 6;
+        const float separation = std::min(segment(p, {m.x - 50, m.y - 3}, {m.x + 50, m.y - 3}),
+                                          segment(p, {m.x, m.y - 70}, {m.x, m.y - 3})) - 4.0f;
+        const float base = plein(corps) * (1.0f - plein(separation)) * (1.0f - plein(fente));
+        float actif = 0;
+        switch (c.souris) {
+        case Settings::M_GAUCHE: actif = dans_haut && p.x < m.x ? base : 0; break;
+        case Settings::M_DROIT: actif = dans_haut && p.x > m.x ? base : 0; break;
+        case Settings::M_ARRIERE:
+        case Settings::M_AVANT: {   // boutons de côté, au pouce
+            const float yb = c.souris == Settings::M_AVANT ? m.y - 4 : m.y + 28;
+            actif = plein(rectangle(p, {m.x - 50, yb}, 11, 13, 6, 6, 6, 6));
+            break;
+        }
+        default: {   // molette : son clic, ou un cran vers le haut ou le bas (la flèche à côté)
+            actif = plein(molette);
+            if (c.souris != Settings::M_MILIEU) {
+                const float sens = c.souris == Settings::M_MOLETTE_HAUT ? -1.0f : 1.0f;
+                const float y0 = m.y + 32;
+                const float fleche = std::min({segment(p, {m.x, y0 - 22}, {m.x, y0 + 22}),
+                                               segment(p, {m.x, y0 + 22 * sens}, {m.x - 17, y0 + 4 * sens}),
+                                               segment(p, {m.x, y0 + 22 * sens}, {m.x + 17, y0 + 4 * sens})}) - 6.5f;
+                actif = std::max(actif, plein(fleche));
+                return std::max(base * kRetrait * (1.0f - plein(fleche - 4.0f)), actif);
+            }
+            break;
+        }
+        }
+        return std::max(base * kRetrait, actif);
+    }
+};
+
 // ---------------------------------------------------------------- BC7, mode 5 (couleur et alpha séparés, 2 bits)
 struct Bits {
     uint8_t* d;
@@ -311,12 +511,21 @@ uint8_t srgb(float v) {
 }  // namespace
 
 void manette(int famille_vue) { g_manette.store(famille_vue, std::memory_order_relaxed); }
+void appareil(bool clavier) { g_appareil.store(clavier ? 1 : 0, std::memory_order_relaxed); }
 
 uint32_t etat() {
     const int f = famille();
     if (!f) return 0;
     uint32_t h = 2166136261u ^ (uint32_t)f;
-    for (int i = 0; i < Settings::PAD_NB; i++) h = (h ^ settings().pad[i]) * 16777619u;
+    auto mele = [&](uint32_t v) { h = (h ^ v) * 16777619u; };
+    if (f == CLAVIER) {
+        mele((uint32_t)settings().mouse_steer | (uint32_t)settings().mouse_keyboard << 1);
+        for (int i = 0; i <= Settings::K_RIGHT; i++) mele(settings().keys[i]);
+        for (int i = 0; i < Settings::M_NB; i++)
+            mele((uint8_t)settings().steer_buttons[i] | (uint32_t)(uint8_t)settings().mouse_buttons[i] << 8);
+    } else {
+        for (int i = 0; i < Settings::PAD_NB; i++) mele(settings().pad[i]);
+    }
     return h | 1;
 }
 
@@ -326,20 +535,30 @@ bool dessiner(uint64_t empreinte, uint32_t w, uint32_t h, uint32_t niveaux, uint
     const Icone* ic = trouver(empreinte, w, h);
     const int f = famille();
     if (!ic || !f) return false;
-    const int entree = settings().pad[ic->action];
-    if (entree <= Settings::P_AUCUNE || entree >= Settings::P_NB) return false;
     Dessin d;
-    d.famille = f, d.entree = entree;
-    d.H = 144, d.W = 144.0f * w / h;
-    d.preparer();
+    DessinClavier k;
+    if (f == CLAVIER) {
+        k.c = commande(ic->action);
+        if (k.c.souris < 0 && !k.c.touche) return false;
+        k.H = 144, k.W = 144.0f * w / h;
+        k.preparer();
+    } else {
+        const int entree = settings().pad[ic->action];
+        if (entree <= Settings::P_AUCUNE || entree >= Settings::P_NB) return false;
+        d.famille = f, d.entree = entree;
+        d.H = 144, d.W = 144.0f * w / h;
+        d.preparer();
+    }
+    const float W = 144.0f * w / h, H = 144;
     for (uint32_t l = 0; l < niveaux; l++) {
         const uint32_t pw = std::max(1u, w >> l), ph = std::max(1u, h >> l);
         const uint32_t bx = (pw + 3) / 4, by = (ph + 3) / 4;
-        const float ex = d.W / pw, ey = d.H / ph;
+        const float ex = W / pw, ey = H / ph;
         std::vector<uint8_t> a(pw * (size_t)ph), c(a.size());
         for (uint32_t y = 0; y < ph; y++)
             for (uint32_t x = 0; x < pw; x++) {
-                const float v = d.couverture({(x + 0.5f) * ex, (y + 0.5f) * ey}, std::max(ex, ey));
+                const P q{(x + 0.5f) * ex, (y + 0.5f) * ey};
+                const float v = f == CLAVIER ? k.couverture(q, std::max(ex, ey)) : d.couverture(q, std::max(ex, ey));
                 a[y * pw + x] = (uint8_t)std::lround(v * 255);
                 c[y * pw + x] = srgb(v);
             }

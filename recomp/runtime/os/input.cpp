@@ -571,6 +571,7 @@ void host_set_vibration(int side, float amp_low, float freq_low, float amp_high,
 HostPad host_poll_input() {
     std::call_once(g_once, init);
     HostPad p;
+    bool clavier_vu = false;   // clavier ou souris en action à cette lecture (icônes des invites)
     if (gfx_window_focused()) {
         const unsigned* K = settings().keys;   // une touche par action (recomp.ini, page Contrôles du launcher)
         // actions appuyées : touches du clavier (et leurs combinaisons), puis entrées de la souris en mode souris
@@ -603,6 +604,7 @@ HostPad host_poll_input() {
         p.ly = axis(actif[Settings::K_LS_DOWN], actif[Settings::K_LS_UP]);
         p.rx = axis(actif[Settings::K_RS_LEFT], actif[Settings::K_RS_RIGHT]);
         p.ry = axis(actif[Settings::K_RS_DOWN], actif[Settings::K_RS_UP]);
+        clavier_vu = p.buttons || p.lx || p.ly || p.rx || p.ry || souris;
     }
     // Manette XInput lue seulement quand la fenêtre du jeu est active, comme le clavier : sinon une partie
     // jouée ailleurs avec la même manette pilotait aussi le jeu (le 2026-11-09, 17 appuis sur Start =
@@ -697,10 +699,22 @@ HostPad host_poll_input() {
     float sx = 0, sy = 0;
     if (!menu::ouvert() && kbm_stick(&sx, &sy) && !p.lx && !p.ly) {
         const float n = std::hypot(sx, sy);
+        if (n > 0.35f) clavier_vu = true;   // un geste franc, pas un frôlement
         if (n > 0.02f) {   // passé la zone morte du jeu dès que la souris bouge
             const float k = (0.12f + 0.88f * n) / n * (float)STICK_MAX;
             p.lx = (int32_t)(sx * k), p.ly = (int32_t)(sy * k);
         }
+    }
+    // icônes des invites : le dernier appareil dont le joueur se sert. Au début d'un geste, pas tant qu'il dure : une
+    // manette tenue et une touche tenue ne les font pas alterner. Stick : passé la moitié de sa course (dérive ignorée).
+    {
+        static bool clavier_avant = false, manette_avant = false;
+        const int seuil = STICK_MAX / 2;
+        const bool manette_vue_active = brut != 0 || std::abs(manette_vue.lx) > seuil || std::abs(manette_vue.ly) > seuil ||
+                                        std::abs(manette_vue.rx) > seuil || std::abs(manette_vue.ry) > seuil;
+        if (clavier_vu && !clavier_avant && !manette_vue_active) prompt_icons::appareil(true);
+        if (manette_vue_active && !manette_avant && !clavier_vu) prompt_icons::appareil(false);
+        clavier_avant = clavier_vu, manette_avant = manette_vue_active;
     }
     // diagnostic : RECOMP_AUTOPRESS=1 appuie sur A 100 ms toutes les 2 s (tests sans écran) ;
     // RECOMP_AUTOPRESS_UNTIL=s : seulement pendant les s premières secondes (écran titre), le jeu se

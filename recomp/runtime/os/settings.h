@@ -185,6 +185,8 @@ struct Settings {
     bool mouse_steer = false;   // écrit pour macOS seulement
 #endif
     int mouse_steer_center = 2;
+    // mouse_steer_invert_y : souris vers le haut, stick vers le bas (menus compris : la souris y est aussi le stick)
+    bool mouse_steer_invert_y = true;
     int8_t steer_buttons[M_NB] = {K_A, K_Y, K_MINUS, K_B, K_X, K_UP, K_DOWN};
     // touche qui rend le curseur de Windows (scancode et modificateurs, comme keys ; 0 : aucune) ; un clic dans l'image
     // le reprend. F9 par défaut.

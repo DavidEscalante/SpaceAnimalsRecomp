@@ -113,6 +113,9 @@ const Texte TEXTES[] = {
     {"souris_centre_aide",
      "Piloter : comment le stick revient quand la souris s'arrête. Aucun : il reste où vous l'avez mis.",
      "Steering: how the stick comes back when the mouse stops. Off: it stays where you put it."},
+    {"souris_inverse", "Inverser haut/bas", "Invert up/down"},
+    {"souris_inverse_aide", "Oui : souris vers le haut, comme le stick vers le bas. Vaut aussi dans les menus du jeu.",
+     "Yes: moving the mouse up pushes the stick down. This applies in the game's menus too."},
     {"centre_0", "Aucun", "Off"},
     {"centre_1", "Doux", "Gentle"},
     {"centre_2", "Vif", "Quick"},
@@ -328,11 +331,11 @@ const Texte TEXTES[] = {
     {"langue_aide", "Textes et voix du jeu. Auto : la langue de Windows.", "The game's text and voices. Auto: the Windows language."},
     {"invites", "Boutons à l'écran", "Button prompts"},
     {"invites_aide",
-     "Ma manette : les invites du jeu montrent les boutons de votre manette PlayStation ou Xbox, d'après vos réglages. "
-     "Switch : les icônes d'origine.",
-     "My controller: the game's prompts show your PlayStation or Xbox buttons, following your button settings. "
-     "Switch: the original icons."},
-    {"invites_manette", "Ma manette", "My controller"},
+     "Automatique : les invites du jeu montrent ce que vous utilisez, touches et souris ou boutons de votre manette "
+     "PlayStation ou Xbox, d'après vos réglages. Switch : les icônes d'origine.",
+     "Automatic: the game's prompts show what you are using, keys and mouse or your PlayStation or Xbox buttons, "
+     "following your settings. Switch: the original icons."},
+    {"invites_manette", "Automatique", "Automatic"},
     {"fps", "Compteur d'images", "FPS counter"},
     {"fps_aide", "Images par seconde, dans le coin de l'image.", "Frames per second, in the corner of the picture."},
     {"taille", "Taille du menu", "Menu size"},
@@ -471,6 +474,7 @@ struct Choix {
     int souris = 0;             // 0 non, 1 pilote (mouse_steer), 2 visée du jeu (mouse_keyboard) ; macOS
     int souris_vitesse = 100;   // vitesse en % (mouse_speed)
     int souris_centre = 1;      // mouse_steer_center
+    int souris_inverse = 1;     // mouse_steer_invert_y
     int hdr = 0;           // Settings::hdr (ligne montrée sous macOS)
     int stick_vu = 0;      // page des sticks : celui qu'on règle (0 gauche, 1 droit ; pas un réglage)
     int courbe_g = 0, courbe_d = 0;            // Settings::stick_response
@@ -524,6 +528,7 @@ Choix choix_de(const Settings& s) {
     c.brouillard = s.volumetric_fog;
     c.souris = s.mouse_keyboard ? 2 : s.mouse_steer ? 1 : 0;
     c.souris_centre = std::clamp(s.mouse_steer_center, 0, 2);
+    c.souris_inverse = s.mouse_steer_invert_y;
     c.souris_vitesse = std::clamp(s.mouse_speed, 10, 1000);
     c.hdr = std::clamp(s.hdr, 0, 2);
     c.courbe_g = std::clamp(s.stick_response[0], 0, 4), c.courbe_d = std::clamp(s.stick_response[1], 0, 4);
@@ -560,6 +565,7 @@ void vers(const Choix& c, Settings& s) {
     s.mouse_keyboard = c.souris == 2;
     s.mouse_steer = c.souris == 1;
     s.mouse_steer_center = c.souris_centre;
+    s.mouse_steer_invert_y = c.souris_inverse != 0;
     s.mouse_speed = c.souris_vitesse;
     s.hdr = c.hdr;
     s.stick_response[0] = c.courbe_g, s.stick_response[1] = c.courbe_d;
@@ -643,6 +649,7 @@ void ap_souris_mode(int v) {
     if (!settings().mouse_keyboard) settings_vivants().mouse_steer = v == 1;
 }
 void ap_centre(int v) { settings_vivants().mouse_steer_center = v; }
+void ap_inverse(int v) { settings_vivants().mouse_steer_invert_y = v != 0; }
 // sticks et gâchettes : lus à chaque lecture des manettes (input.cpp)
 void ap_courbe_g(int v) { settings_vivants().stick_response[0] = v; }
 void ap_courbe_d(int v) { settings_vivants().stick_response[1] = v; }
@@ -784,6 +791,8 @@ void lignes_init() {
         g_lignes.push_back(l);
         choix(V_CONTROLES, "souris_centre", &Choix::souris_centre, 2, tx_centre, false, "mouse_steer_center", ap_centre);
         g_lignes.back().section = SEC_CLAVIER;
+        choix(V_CONTROLES, "souris_inverse", &Choix::souris_inverse, 1, tx_oui_non, false, "mouse_steer_invert_y", ap_inverse);
+        g_lignes.back().section = SEC_CLAVIER;
     }
 #endif
     Ligne clavier{V_CONTROLES, G_PAGE, "clavier"};
@@ -810,6 +819,7 @@ std::vector<int> lignes_de(int vue) {
             (g_lignes[i].v != &Choix::souris_vitesse || g_c.souris) &&
             (g_lignes[i].v != &Choix::position || g_c.vsync) &&
             (g_lignes[i].v != &Choix::souris_centre || g_c.souris == 1) &&
+            (g_lignes[i].v != &Choix::souris_inverse || g_c.souris == 1) &&
             (!g_lignes[i].sur_mesure || (g_c.stick_vu ? g_c.courbe_d : g_c.courbe_g) == stick::R_MESURE))
             v.push_back(i);
     return v;

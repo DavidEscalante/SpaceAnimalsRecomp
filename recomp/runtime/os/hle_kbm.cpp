@@ -523,7 +523,8 @@ bool kbm_stick(float* x, float* y) {
         px *= k, py *= k;
     }
     const double course = 250.0 * 100.0 / std::max(10, settings().mouse_speed);
-    px += dx / course, py -= dy / course;   // souris vers le haut : stick vers le haut
+    // souris vers le haut : stick vers le bas (mouse_steer_invert_y, par défaut), sinon vers le haut
+    px += dx / course, py += (settings().mouse_steer_invert_y ? dy : -dy) / course;
     const double n = std::hypot(px, py);
     if (n > 1) px /= n, py /= n;
     *x = (float)px, *y = (float)py;

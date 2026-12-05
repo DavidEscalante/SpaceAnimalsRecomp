@@ -6757,7 +6757,10 @@ float centrage_16_9(const nvn::GfxState& s, const DrawCall& d, const std::string
     static bool centrer = false;
     if (image != vue) vue = image, centrer = false;
     if (d.kind != DrawCall::Elements || !s.ubo[0][0].addr || s.ubo[0][0].size < 40) return 0;
-    if (label.find("vui") == std::string::npos && label.find("ui_scanlines") == std::string::npos) return 0;
+    // les portraits de l'équipage (rapport de mission) ont leur propre matériau, mêmes coordonnées que le reste
+    if (label.find("vui") == std::string::npos && label.find("ui_scanlines") == std::string::npos &&
+        label.find("/eclipse/ui/") == std::string::npos)
+        return 0;
     const float* c = (const float*)s.ubo[0][0].addr;
     if (c[0] != -1.0f || c[1] != 1.0f || !(c[8] > 0) || !(c[9] < 0)) return 0;
     const float largeur = 2.0f / c[8], hauteur = -2.0f / c[9], zone = hauteur * 16.0f / 9.0f, marge = (largeur - zone) / 2;
@@ -6818,6 +6821,43 @@ void elargir_decor_plat(const nvn::GfxState& s, const DrawCall& d, const std::st
     const float k = (float)W * 9.0f / ((float)H * 16.0f);
     vp->x -= vp->width * (k - 1) / 2;
     vp->width *= k;
+}
+
+// Ciel couchant du dernier plan du générique (« credits_sunsetflight ») sur un écran plus large que lui : une carte
+// plate taillée pour le 16:9, large de 1,889 hauteur d'image et décalée de 0,051 hauteur à gauche du centre (invisible
+// en 16:9, qu'elle couvre encore). Elle est recentrée puis agrandie dans les deux sens jusqu'à la largeur de l'image,
+// bord haut en place : les nuages du haut restent, c'est le bas qui sort. Les vaisseaux, le texte et le reste ne bougent
+// pas. Passe de profondeur au programme commun reconnue comme pour les décors ci-dessus. Le soleil, hors champ en 16:9,
+// n'est que le calque de reflets d'objectif : sur les images qui ont ce ciel, il est poussé vers la droite de la marge
+// ajoutée de ce côté, et reste hors champ avec sa lueur au bord. Relevé le 2026-12-04.
+void elargir_ciel_generique(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint32_t W, uint32_t H,
+                            uint64_t image, VkViewport* vp) {
+    constexpr float kLargeur = 1.889f, kDecalage = -0.051f;   // de la carte, en hauteurs d'image
+    const float k = 1.01f * (float)W / ((float)H * kLargeur);   // 1 % de marge : bords légèrement obliques
+    if (k <= 1.01f) return;
+    static std::set<std::array<uint64_t, 3>> ciels;
+    static uint64_t image_du_ciel = ~0ull;
+    if (label.find("/shader_graphs/lens_flare.") != std::string::npos) {
+        if (image == image_du_ciel) vp->x += ((float)W - (float)H * 16.0f / 9.0f) / 2;
+        return;
+    }
+    const bool ciel = label.find("/materials/m_env_skybox_sunset_credits.") != std::string::npos;
+    if (!ciel && (d.count != 6 || ciels.empty() || label.find("shader_graph_default.prepass") == std::string::npos))
+        return;
+    const std::array<uint64_t, 3> objet = {d.index_addr, s.vb[0].addr, s.ubo[0][2].addr};
+    if (ciel) {
+        image_du_ciel = image;
+        if (ciels.size() >= 256) ciels.clear();
+        ciels.insert(objet);
+    } else if (!ciels.count(objet)) {
+        return;
+    }
+    if (std::fabs(vp->x) > 0.5f || std::fabs(vp->width - (float)W) > 0.5f) return;   // l'image entière seulement
+    const float centre_carte = (float)W / 2 + kDecalage * (float)H;
+    vp->x = (float)W / 2 - centre_carte * k;
+    vp->width *= k;
+    vp->y *= k;        // le haut de l'image (y = 0) reste en place
+    vp->height *= k;
 }
 
 // Barre « Back / Select » des sous-menus (Campaign, Challenge Mode) : posée au coin bas droit de la zone 16:9 collée à
@@ -9069,6 +9109,7 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
     Vk::Dyn& ye = g.dyn;
     if (sans_dyn) ye.vp_ok = ye.sc_ok = ye.st_ok = ye.bl_ok = ye.db_ok = false;
     elargir_decor_plat(s, d, prog.label, W, H, &vp);
+    elargir_ciel_generique(s, d, prog.label, W, H, g.cur_frame, &vp);
     if (settings().hud_edges) vp.x += decalage_hud(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
     float centrage = centrage_16_9(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);
     if (centrage == 0) centrage = barre_16_9(s, d, prog.label, g.cur_frame) * std::fabs(vp.width);

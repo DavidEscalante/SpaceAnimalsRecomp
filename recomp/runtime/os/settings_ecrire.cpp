@@ -73,6 +73,7 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
         {"mouse_keyboard", s.mouse_keyboard ? "true" : "false"},
         {"mouse_speed", std::to_string(s.mouse_speed)},
         {"mouse_steer", s.mouse_steer ? "true" : "false"},
+        {"mouse_steer_invert_y", s.mouse_steer_invert_y ? "true" : "false"},
         {"mouse_steer_center", s.mouse_steer_center == 0 ? "off" : s.mouse_steer_center == 2 ? "quick" : "slow"},
         {"menu_size", s.menu_size == 1 ? "small" : s.menu_size == 3 ? "large" : "medium"},
     };
