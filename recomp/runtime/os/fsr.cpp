@@ -30,6 +30,9 @@
 #include <vulkan/vulkan.h>
 
 #include "fsr.h"
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
 
 #ifndef _WIN32
 #define __declspec(x)   // (ffx_api.h : FFX_API_ENTRY __declspec(dllexport), sans objet ici)
@@ -38,6 +41,8 @@
 #include "ffx/api/include/vk/ffx_api_vk.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -77,7 +82,56 @@ struct Etat {
 };
 Etat g;
 
-#ifndef _WIN32
+#ifdef __APPLE__
+// TEST (2026-12-05) : FSR 3.1 construit pour macOS (libffx_fsr3_mac.dylib, SDK FidelityFX 1.1.4), cherché dans
+// RECOMP_FSR_DIR, à côté de l'exécutable et dans son sous-dossier fsr.
+std::string utf8(const std::wstring& w) {
+    std::string s;
+    for (wchar_t c : w) s += c < 0x80 ? (char)c : '?';
+    return s;
+}
+std::string chemin_mac;
+const std::wstring& chercher() {
+    if (g.cherche) return g.chemin;
+    g.cherche = true;
+    std::string dir = plat_exe_path();
+    dir = dir.substr(0, dir.find_last_of('/') + 1);
+    std::vector<std::string> dossiers;
+    if (const char* e = getenv("RECOMP_FSR_DIR")) dossiers.push_back(std::string(e) + "/");
+    dossiers.push_back(dir);
+    dossiers.push_back(dir + "fsr/");
+    for (const std::string& d : dossiers)
+        if (plat_existe((d + "libffx_fsr3_mac.dylib").c_str())) {
+            chemin_mac = d + "libffx_fsr3_mac.dylib";
+            g.chemin.assign(chemin_mac.begin(), chemin_mac.end());
+            break;
+        }
+    return g.chemin;
+}
+bool charger() {
+    if (g.tente) return g.dll != nullptr;
+    g.tente = true;
+    if (chercher().empty()) {
+        HLOG("fsr", "libffx_fsr3_mac.dylib not found: FSR off");
+        return false;
+    }
+    void* m = dlopen(chemin_mac.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!m) {
+        HLOG("fsr", "%s refused at load time (%s): FSR off", chemin_mac.c_str(), dlerror());
+        return false;
+    }
+    g.creer = (PfnFfxCreateContext)dlsym(m, "ffxCreateContext");
+    g.detruire = (PfnFfxDestroyContext)dlsym(m, "ffxDestroyContext");
+    g.interroger = (PfnFfxQuery)dlsym(m, "ffxQuery");
+    g.executer = (PfnFfxDispatch)dlsym(m, "ffxDispatch");
+    if (!g.creer || !g.detruire || !g.interroger || !g.executer) {
+        HLOG("fsr", "%s: FSR API functions missing: FSR off", chemin_mac.c_str());
+        return false;
+    }
+    g.dll = (HMODULE)m;
+    return true;
+}
+#elif !defined(_WIN32)
 // Linux : les bibliothèques FidelityFX d'AMD n'existent que pour Windows ; le FSR reste coupé
 std::string utf8(const std::wstring& w) {
     std::string s;
@@ -279,7 +333,11 @@ bool creer_contexte(uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh, bool inf
 
 int mode_demande() {
     static const int m = [] {
+#ifdef __APPLE__   // sous macOS : upscaler = fsr, et le mode est celui de metalfx (0 à 4) ; la clé fsr est de Windows
+        const int mode = settings().upscaler == 1 ? std::min(settings().metalfx, 4) : 0;
+#else
         const int mode = settings().fsr;
+#endif
         if (mode < 1 || mode > 5 || dlss::dlss_prevu()) return 0;
         if (chercher().empty()) {
             charger();   // le dit dans le journal
@@ -292,7 +350,30 @@ int mode_demande() {
 
 double echelle() {
     static const double echelles[] = {0, 0, 1.0 / 1.5, 1.0 / 1.7, 0.5, 1.0 / 3.0};
+#ifdef __APPLE__
+    // natif avec render_scale sous 100 : comme metalfx.cpp, c'est l'agrandisseur qui agrandit
+    if (mode_demande() == 1 && settings().render_scale < 100) return settings().render_scale / 100.0;
+#endif
     return echelles[mode_demande()];
+}
+
+bool bibliotheque_presente() { return !chercher().empty(); }
+
+namespace {
+std::atomic<int64_t> g_vue_ms{0};
+std::atomic<uint64_t> g_tailles{0};
+int64_t maintenant_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
+bool en_service(uint32_t* rw, uint32_t* rh, uint32_t* ow, uint32_t* oh) {
+    const int64_t vue = g_vue_ms;
+    if (!vue || maintenant_ms() - vue > 500) return false;
+    const uint64_t t = g_tailles;
+    *rw = (uint32_t)(t >> 48), *rh = (uint32_t)(t >> 32) & 0xFFFF;
+    *ow = (uint32_t)(t >> 16) & 0xFFFF, *oh = (uint32_t)t & 0xFFFF;
+    return true;
 }
 
 bool prevu() { return mode_demande() != 0; }
@@ -403,8 +484,15 @@ bool evaluer(VkCommandBuffer cb, const dlss::Evaluation& e, uint64_t serie) {
         if (nlog++ < 8) HLOG("fsr", "FSR evaluation failed (code %u)", r);
         return false;
     }
+    g_tailles = (uint64_t)e.rw << 48 | (uint64_t)e.rh << 32 | (uint64_t)ow << 16 | oh;
+    g_vue_ms = maintenant_ms();
     return true;
 }
 
 }  // namespace fsr
+#ifdef __APPLE__
+namespace menu::hote {
+bool fsr_mac() { return fsr::bibliotheque_presente(); }
+}  // namespace menu::hote
+#endif
 }  // namespace hos

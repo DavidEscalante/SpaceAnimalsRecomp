@@ -30,7 +30,7 @@ This is not an official release. Whether it goes into the original project is be
   mission report.
 - **Fewer freezes** on new effects: shaders recorded in play are prepared when the game is built, and others are
   compiled in the background.
-- **HDR** (experimental), switched on by itself when the screen is in HDR, and optional removal of the cutscene black
+- **HDR** (tested on one 400-nit screen), switched on by itself when the screen is in HDR, and optional removal of the cutscene black
   bars.
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
   as lines.
@@ -105,7 +105,9 @@ The build also prepares the shader combinations in `recomp/launcher/mac/pipeline
 computer above in play and in unattended runs without a window (shader fingerprints and drawing settings, no game
 code). This takes about 5 minutes there.
 
-The first start can take a few minutes while macOS compiles the shaders; the loading screen shows how far it is.
+The first start can take a few minutes while macOS compiles the shaders; the loading screen shows how far it is. The
+patched MoltenVK reloads the saved shaders several at a time: after a rebuild of the game, 74 s for the whole
+`--etapes lier,pipelines` run on that computer, about 7 and a half minutes before.
 
 After any change to the shaders or MoltenVK, run `preparer.py` again with `--etapes pipelines`. Without it, the next
 start compiles everything at once and the game's watchdog may close it.
@@ -158,8 +160,12 @@ mouse buttons** that do each action; after a gamepad button or a clear stick pus
 
 ### Frame rate limit and VSync
 
-**F1 → Graphics → Frame rate limit** sets the most frames per second the game runs at (from the next start; 60, 90 and
-120 are the values tested for play). On macOS the slider stops at 120: in a test set to 144 the game stayed at 120.
+**F1 → Graphics → Frame rate limit** sets the most frames per second the game runs at (60, 90 and 120 are the values
+tested for play; on Windows and Linux, from the next start). On macOS the slider stops at 120: in a test set to 144 the
+game stayed at 120.
+
+On macOS the frame rate limit, the upscaling quality and the **render resolution** apply without restarting; the last
+two apply when the menu is closed.
 
 **VSync → Scanline** (experimental, off by default) follows the idea of
 [RTSS Scanline Sync](https://forums.blurbusters.com/viewtopic.php?t=4916): vertical sync stays off, and each frame is
@@ -192,8 +198,10 @@ On a build made before this was added, update the sources and run `preparer.py` 
 ### HDR
 
 With an HDR screen and HDR turned on in macOS, the game renders its own HDR picture. The default, `hdr = auto`, checks
-the screen when the game starts; **F1 → Graphics → HDR** chooses Auto, On or Off, from the next start. `hdr_peak`
-(default 400 nits) and `hdr_paper_white` (default 203) are changed in the file. It is adapted from
+the screen when the game starts; **F1 → Graphics → HDR** chooses Auto, On or Off, from the next start. **Screen peak
+brightness**, just below it, is your screen's maximum in nits: the game fits its highlights to it. **Auto** (default)
+uses what the screen itself reports, or 400 if it reports nothing; otherwise set it from your screen's specifications.
+`hdr_paper_white` (default 203) is changed in the file. It is adapted from
 [pull request #52](https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/52) by
 [sKuhLight](https://github.com/sKuhLight).
 
@@ -224,11 +232,14 @@ defaults:
 ## Known limits
 
 - No launcher window and no automatic updates.
-- No DLSS or FSR: DLSS needs an NVIDIA card and FSR ships as Windows libraries. In their place, F1 > Graphics >
-  Upscaling (MetalFX) uses Apple's upscaler (off by default; needs the patched MoltenVK). Quality, Balanced and
-  Performance pick the 3D size; with Native/Custom, or with MetalFX off, "3D rendering" takes any value from 50% to
-  100% and shows the resulting resolution. The FPS counter says what MetalFX is doing. Checked on one AMD card with
-  scripted runs of the menus, one briefing and the start of Corneria; split screen and HDR with MetalFX were not tried.
+- No DLSS: it needs an NVIDIA card. F1 > Graphics > Resolution scaling method offers None (off by default), Apple's MetalFX (needs the
+  patched MoltenVK) and, when `libffx_fsr3_mac.dylib`, a macOS build of the FidelityFX SDK 1.1.4, sits in
+  `recomp/build/full/fsr/` (the library and its build are not included), AMD's FSR 3.1. With an upscaler, a quality row (Native, Quality 67%, Balanced 59%,
+  Performance 50%, Custom) picks the render resolution; with Custom, or with None, "Render resolution" takes any value
+  from 50% to 100%. Below 100%, "Texture detail" can sharpen textures (they may shimmer). Changing the
+  upscaler needs a restart. The FPS counter says what the upscaler is doing. Checked on one AMD card with
+  scripted runs (Corneria, and Meteo with FSR), SDR and HDR; split screen was not tried, and nobody has yet judged
+  shimmer or ghosting by eye with FSR.
 - Other backgrounds made for 16:9 may remain: the title screen and the Corneria intro are fixed, other intros and
   cinematics were not checked.
 - The ultrawide changes were checked on the title and main menus, Training, Corneria and the Challenge mode maps unlocked

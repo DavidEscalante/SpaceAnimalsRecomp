@@ -26,6 +26,10 @@ bool evaluer(VkCommandBuffer cb, const dlss::Evaluation& e, uint64_t serie);
 void menage(uint64_t fini);
 bool fonction_prete(uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh);
 const char* description();
+// macOS : la bibliothèque du FSR est là (menu.cpp propose alors le choix), et, comme mfx::en_service, les tailles de
+// la dernière image faite par le FSR (compteur d'images).
+bool bibliotheque_presente();
+bool en_service(uint32_t* rw, uint32_t* rh, uint32_t* ow, uint32_t* oh);
 
 }  // namespace fsr
 }  // namespace hos

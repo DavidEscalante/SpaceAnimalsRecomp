@@ -22,6 +22,8 @@
 #include <thread>
 
 namespace hos {
+int gfx_hdr_screen_peak() { return 0; }
+int gfx_hdr_peak() { return settings().hdr_peak ? settings().hdr_peak : 400; }
 bool gfx_hdr_wanted() { return settings().hdr == Settings::HDR_OUI; }   // « auto » : macOS seulement
 
 namespace vkr {
@@ -315,6 +317,7 @@ bool souris(float* x, float* y) {
     *x = (float)p.x, *y = (float)p.y;
     return true;
 }
+int pic_ecran() { return gfx_hdr_screen_peak(); }
 double images_par_seconde() {
     std::lock_guard<std::mutex> lk(g_lk);
     return g_fps;
@@ -364,6 +367,7 @@ void gfx_present(const float rgba[4], uint64_t frame) {
 // Wayland. Les autres fils lui passent leurs demandes (ouverture de la fenêtre, titre, plein écran) par un événement
 // utilisateur. La surface Vulkan est créée par SDL (gfx_vk_surface), sur le fil du rendu.
 #include "gfx.h"
+#include "edid_hdr.h"
 #include "menu.h"
 #include "scancodes.h"
 #include "settings.h"
@@ -405,7 +409,46 @@ void gfx_present(const float rgba[4], uint64_t frame) {
 namespace hos {
 namespace {
 std::atomic<bool> g_hdr_ecran{false};   // macOS : l'écran de la fenêtre propose la haute luminosité (HDR activé)
+std::atomic<int> g_pic_ecran{0};         // macOS : luminosité maximale qu'il annonce, en nits ; 0 inconnue
 #ifdef __APPLE__
+// L'EDID de l'écran `id` (CoreGraphics), pris dans le registre d'IOKit par son fabricant et son modèle ; la luminosité
+// maximale qu'il annonce, ou 0 (écran qui ne la donne pas, Mac Apple silicon sans ces services…).
+int pic_de_l_ecran(uint32_t id) {
+    void* cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+    void* io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    void* cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY);
+    if (!cg || !io || !cf) return 0;
+    auto fabricant = (uint32_t (*)(uint32_t))dlsym(cg, "CGDisplayVendorNumber");
+    auto modele = (uint32_t (*)(uint32_t))dlsym(cg, "CGDisplayModelNumber");
+    auto filtre = (void* (*)(const char*))dlsym(io, "IOServiceMatching");
+    auto services = (int (*)(uint32_t, void*, uint32_t*))dlsym(io, "IOServiceGetMatchingServices");
+    auto suivant = (uint32_t (*)(uint32_t))dlsym(io, "IOIteratorNext");
+    auto propriete = (void* (*)(uint32_t, const void*, const void*, uint32_t))dlsym(io, "IORegistryEntryCreateCFProperty");
+    auto liberer = (int (*)(uint32_t))dlsym(io, "IOObjectRelease");
+    auto chaine = (void* (*)(const void*, const char*, uint32_t))dlsym(cf, "CFStringCreateWithCString");
+    auto longueur = (long (*)(const void*))dlsym(cf, "CFDataGetLength");
+    auto octets = (const uint8_t* (*)(const void*))dlsym(cf, "CFDataGetBytePtr");
+    auto rendre = (void (*)(const void*))dlsym(cf, "CFRelease");
+    if (!fabricant || !modele || !filtre || !services || !suivant || !propriete || !liberer || !chaine || !longueur ||
+        !octets || !rendre)
+        return 0;
+    uint32_t liste = 0;
+    if (services(0, filtre("IODisplay"), &liste) != 0) return 0;   // le filtre est consommé par l'appel
+    void* nom = chaine(nullptr, "IODisplayEDID", 0x08000100);      // UTF-8
+    int pic = 0;
+    for (uint32_t s; (s = suivant(liste)) != 0; liberer(s)) {
+        void* d = pic ? nullptr : propriete(s, nom, nullptr, 0);
+        if (!d) continue;
+        const uint8_t* e = octets(d);
+        const long n = longueur(d);
+        if (n >= 128 && (uint32_t)(e[8] << 8 | e[9]) == fabricant(id) && (uint32_t)(e[10] | e[11] << 8) == modele(id))
+            pic = edid_pic_nits(e, (size_t)n);
+        rendre(d);
+    }
+    rendre(nom);
+    liberer(liste);
+    return pic;
+}
 // Sur le fil principal, à la création de la fenêtre. La valeur « potentielle » dépasse 1 quand l'écran est en HDR dans
 // les réglages d'affichage, même avant que la fenêtre ne la demande.
 bool ecran_en_hdr(SDL_Window* win) {
@@ -419,11 +462,27 @@ bool ecran_en_hdr(SDL_Window* win) {
     if (!ecran) return false;
     const double v = ((double (*)(void*, void*))msg)(ecran, sel("maximumPotentialExtendedDynamicRangeColorComponentValue"));
     HLOG("gfx", "screen brightness headroom %.2f (%s)", v, v > 1.01 ? "HDR on" : "SDR");
+    // numéro CoreGraphics de cet écran, pour lire la luminosité qu'il annonce
+    void* cle = ((void* (*)(void*, void*, const char*))msg)(cls("NSString"), sel("stringWithUTF8String:"), "NSScreenNumber");
+    void* numero = ((void* (*)(void*, void*, void*))msg)(msg(ecran, sel("deviceDescription")), sel("objectForKey:"), cle);
+    if (numero) {
+        g_pic_ecran = pic_de_l_ecran(((uint32_t (*)(void*, void*))msg)(numero, sel("unsignedIntValue")));
+        if (g_pic_ecran)
+            HLOG("gfx", "screen peak brightness: %d nits (reported by the screen)", g_pic_ecran.load());
+        else
+            HLOG("gfx", "screen peak brightness: not reported by the screen");
+    }
     return v > 1.01;
 }
 #endif
 }  // namespace
 
+int gfx_hdr_screen_peak() { return g_pic_ecran; }
+int gfx_hdr_peak() {
+    if (settings().hdr_peak) return settings().hdr_peak;
+    const int p = g_pic_ecran;
+    return p ? std::clamp(p, 400, 10000) : 400;   // le jeu attend au moins 400
+}
 bool gfx_hdr_wanted() { return settings().hdr == Settings::HDR_OUI || (settings().hdr == Settings::HDR_AUTO && g_hdr_ecran); }
 
 namespace vkr {
@@ -1133,6 +1192,7 @@ bool souris(float* x, float* y) {
     *x = g_souris_x.load(), *y = g_souris_y.load();
     return true;
 }
+int pic_ecran() { return gfx_hdr_screen_peak(); }
 double images_par_seconde() {
     std::lock_guard<std::mutex> lk(g_lk);
     return g_fps;

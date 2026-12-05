@@ -939,7 +939,7 @@ index 757fe16..fdfaeb8 100644
  	ADD_DVC_EXT_ENTRY_POINT(vkCmdSetSampleLocationsEXT, EXT_SAMPLE_LOCATIONS);
  	ADD_DVC_EXT_ENTRY_POINT(vkReleaseSwapchainImagesEXT, EXT_SWAPCHAIN_MAINTENANCE_1);
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
-index 7eae64c..fd49166 100644
+index 7eae64c..72f68fd 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
 @@ -16,6 +16,7 @@
@@ -950,7 +950,15 @@ index 7eae64c..fd49166 100644
  #include "MVKPipeline.h"
  #include "MVKCommandBuffer.h"
  #include "MVKInlineObjectConstructor.h"
-@@ -2733,6 +2734,18 @@ static void setEmulatedReversedDepthViewportConfig(SPIRVToMSLConversionConfigura
+@@ -26,6 +27,7 @@
+ #include "MTLRenderPipelineDescriptor+MoltenVK.h"
+ #include "mvk_datatypes.hpp"
+ #include <sys/stat.h>
++#include <thread>
+ #include <sstream>
+ 
+ #ifndef MVK_USE_CEREAL
+@@ -2733,6 +2735,18 @@ static void setEmulatedReversedDepthViewportConfig(SPIRVToMSLConversionConfigura
  
  // Loads any data indicated by the creation info.
  // This is the compliment of the writeData() function. The two must be kept aligned.
@@ -969,10 +977,33 @@ index 7eae64c..fd49166 100644
  void MVKPipelineCache::readData(const VkPipelineCacheCreateInfo* pCreateInfo) {
  #if MVK_USE_CEREAL
  	try {
-@@ -2767,8 +2780,31 @@ static void setEmulatedReversedDepthViewportConfig(SPIRVToMSLConversionConfigura
+@@ -2767,38 +2781,116 @@ static void setEmulatedReversedDepthViewportConfig(SPIRVToMSLConversionConfigura
  		reader(pcUUID);			// Pipeline cache UUID
  		if ( !mvkAreEqual(pcUUID, dvcProps.pipelineCacheUUID, VK_UUID_SIZE) ) { return; }
  
+-		bool done = false;
+-		while ( !done ) {
+-			reader(cacheEntryType);
+-			switch (cacheEntryType) {
+-				case MVKPipelineCacheEntryTypeShaderLibrary: {
+-					uint64_t startTime = getPerformanceTimestamp();
+-
+-					MVKShaderModuleKey smKey;
+-					reader(smKey);
+-
+-					SPIRVToMSLConversionConfiguration shaderConversionConfig;
+-					reader(shaderConversionConfig);
+-
+-					SPIRVToMSLConversionResultInfo resultInfo;
+-					reader(resultInfo);
+-
+-					MVKCompressor<std::string> compressedMSL;
+-					reader(compressedMSL);
+-
+-					// Add the shader library to the staging cache.
+-					MVKShaderLibraryCache* slCache = getShaderLibraryCache(smKey);
+-					addPerformanceInterval(getPerformanceStats().pipelineCache.readPipelineCache, startTime);
+-					slCache->addShaderLibrary(&shaderConversionConfig, resultInfo, compressedMSL);
 +		// recomp: first count the entries from a second reader (reading them is cheap, compiling them is not).
 +		uint32_t total = 0, read = 0;
 +		try {
@@ -995,12 +1026,102 @@ index 7eae64c..fd49166 100644
 +		} catch (cereal::Exception&) {}
 +
 +		RecompCacheProgress progress;
- 		bool done = false;
- 		while ( !done ) {
-+			if (total) { g_recompCachePercent = int(read++ * 100 / total); }
- 			reader(cacheEntryType);
- 			switch (cacheEntryType) {
- 				case MVKPipelineCacheEntryTypeShaderLibrary: {
++
++		// recomp: compile the libraries several at a time. MoltenVK compiled them one after another, and macOS lets a
++		// program have only 2 compilations in flight unless it asks for more: about 7 min for the ~2000 libraries of Star Fox,
++		// 46 s this way (i9-10900KF, 2026-12-05). The entries are read first, compiled by as many threads as Metal accepts,
++		// then added to the cache in their original order. MVK_RECOMP_PARALLEL_CACHE=0: one at a time, as before.
++		struct RecompEntry {
++			MVKShaderLibraryCache* slCache;
++			SPIRVToMSLConversionConfiguration config;
++			SPIRVToMSLConversionResultInfo resultInfo;
++			MVKCompressor<std::string> compressedMSL;
++			MVKShaderLibrary* library = nullptr;
++		};
++		std::vector<RecompEntry> entries;
++		entries.reserve(total);
++		std::string readError;
++		try {
++			bool done = false;
++			while ( !done ) {
++				reader(cacheEntryType);
++				switch (cacheEntryType) {
++					case MVKPipelineCacheEntryTypeShaderLibrary: {
++						uint64_t startTime = getPerformanceTimestamp();
++
++						RecompEntry entry;
++						MVKShaderModuleKey smKey;
++						reader(smKey);
++						reader(entry.config);
++						reader(entry.resultInfo);
++						reader(entry.compressedMSL);
++						entry.slCache = getShaderLibraryCache(smKey);
++
++						addPerformanceInterval(getPerformanceStats().pipelineCache.readPipelineCache, startTime);
++						entries.push_back(std::move(entry));
++						break;
++					}
+ 
+-					break;
++					default: {
++						done = true;
++						break;
++					}
+ 				}
+-
+-				default: {
+-					done = true;
+-					break;
++			}
++		} catch (cereal::Exception& ex) { readError = ex.what(); }	// what was read before is still compiled
++
++		// Ask Metal for more compilations at once, for the time of this loading only.
++		size_t threadCount = 1;
++		const char* recompParallel = getenv("MVK_RECOMP_PARALLEL_CACHE");
++		id<MTLDevice> mtlDev = getMTLDevice();
++		bool raised = false;
++#if MVK_MACOS && !MVK_MACCAT
++		BOOL wasMaximized = NO;
++		if ((!recompParallel || *recompParallel != '0') &&
++			[mtlDev respondsToSelector: @selector(setShouldMaximizeConcurrentCompilation:)]) {
++			wasMaximized = mtlDev.shouldMaximizeConcurrentCompilation;
++			[mtlDev setShouldMaximizeConcurrentCompilation: YES];
++			raised = true;
++			threadCount = std::min<size_t>(mtlDev.maximumConcurrentCompilationTaskCount, std::thread::hardware_concurrency());
++		}
++#endif
++		threadCount = std::max<size_t>(1, std::min(threadCount, entries.size()));
++
++		std::atomic<size_t> next{0}, compiled{0};
++		const uint64_t recompStart = mvkGetTimestamp();
++		auto compileEntries = [&]() {
++			for (size_t i; (i = next++) < entries.size(); ) {
++				@autoreleasepool {
++					RecompEntry& e = entries[i];
++					e.library = new MVKShaderLibrary(e.slCache->_owner, e.resultInfo, e.compressedMSL);
++					e.compressedMSL = MVKCompressor<std::string>();	// the library keeps its own copy
++					g_recompCachePercent = int(compiled++ * 100 / entries.size());
+ 				}
+ 			}
++		};
++		std::vector<std::thread> threads;
++		for (size_t t = 1; t < threadCount; t++) { threads.emplace_back(compileEntries); }
++		compileEntries();
++		for (auto& t : threads) { t.join(); }
++
++#if MVK_MACOS && !MVK_MACCAT
++		if (raised) { [mtlDev setShouldMaximizeConcurrentCompilation: wasMaximized]; }
++#endif
++		for (auto& e : entries) { e.slCache->_shaderLibraries.emplace_back(e.config, e.library); }
++		if ( !entries.empty() ) {
++			reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "[recomp] pipeline cache: %zu shader libraries compiled, %zu at a time, in %.1f s",
++						  entries.size(), threadCount, mvkGetElapsedMilliseconds(recompStart) / 1000.0);
++		}
++		if ( !readError.empty() ) {
++			setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Error reading pipeline cache data: %s", readError.c_str()));
+ 		}
+ 
+ 	} catch (cereal::Exception& ex) {
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
 index dec4b45..cc15a57 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm

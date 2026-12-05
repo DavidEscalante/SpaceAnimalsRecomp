@@ -1850,6 +1850,43 @@ bool bank_from_guest(uint64_t addr, uint64_t size, VkDescriptorBufferInfo* bi) {
     return true;
 }
 
+// Netteté des textures (recomp.ini texture_detail, 2026-12-05). Quand la 3D est rendue plus petite que l'écran, les
+// matériaux du jeu ajoutent à leurs lectures de textures un biais de mipmap commun, mot 243 de la banque 6 des
+// fragments : log2(échelle) / 2. Le biais des échantillonneurs n'existe pas dans Metal sur ces cartes : c'est ce mot
+// qu'on change, dans une copie de la banque (la mémoire du jeu reste intacte ; relue à chaque dessin, recopiée quand
+// elle change). 1 : log2(échelle) ; 2 : log2(échelle) - 1. Seulement si le mot vaut bien ce que le jeu y met.
+bool banque_textures(uint64_t addr, uint64_t size, VkDescriptorBufferInfo* bi) {
+    const int cran = settings().texture_detail;
+    if (cran <= 0 || size < 244 * 4 || !mem_valid(addr, 244 * 4)) return false;
+    double e = dlss::echelle_dlss();   // relue : le menu change render_scale en jeu
+    if (e <= 0) e = settings().render_scale / 100.0;
+    const float jeu = (float)(0.5 * std::log2(e));
+    if (jeu > -0.01f || std::fabs(((const float*)addr)[243] - jeu) > 0.003f) return false;
+    size = std::min<uint64_t>(size, g.ubo_max);
+    struct Copie { std::vector<uint8_t> source; uint64_t off = 0; int cran = 0; };
+    static std::unordered_map<uint64_t, Copie> copies;
+    static uint64_t copies_gen = 0;
+    if (copies_gen != g_banques_gen) copies.clear(), copies_gen = g_banques_gen;
+    auto it = copies.find(addr);
+    if (it == copies.end() || it->second.cran != cran || it->second.source.size() != size ||
+        memcmp(it->second.source.data(), (const void*)addr, size)) {
+        const uint64_t off = ring_take(size);
+        if (copies_gen != g_banques_gen) copies.clear(), copies_gen = g_banques_gen;   // l'anneau a rebouclé
+        Copie& c = copies[addr];
+        c.source.assign((const uint8_t*)addr, (const uint8_t*)addr + size);
+        c.off = off, c.cran = cran;
+        memcpy(g.ringptr + off, c.source.data(), size);
+        const float voulu = cran >= 2 ? 2 * jeu - 1 : 2 * jeu;
+        memcpy(g.ringptr + off + 243 * 4, &voulu, 4);
+        static float dit = 0;
+        if (dit != voulu) dit = voulu, HLOG("vk", "texture detail: mipmap bias %.2f instead of the game's %.2f", voulu, jeu);
+        *bi = {g.ring, off, size};
+        return true;
+    }
+    *bi = {g.ring, it->second.off, size};
+    return true;
+}
+
 // Adresse GPU Vulkan d'une plage invitée (0 : hors des pools importables) : mémoire globale des calculs.
 uint64_t guest_devaddr(uint64_t addr, uint64_t size) {
     VkBuffer b;
@@ -8957,7 +8994,7 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
                 // recalculant un shader de sommets sur les données du jeu (k + 2 lisait les matrices
                 // dans le mauvais tampon : positions nulles, aucune géométrie)
                 auto& u = s.ubo[nvst][bank - 3];
-                bank_from_guest(u.addr, u.size, &bi);
+                if (!(nvst == 1 && bank == 6 && banque_textures(u.addr, u.size, &bi))) bank_from_guest(u.addr, u.size, &bi);
                 if (g.dbg && g.dbg_dump && nvst == 1 && mem_valid(u.addr, 96)) {   // RECOMP_DBG_TEX_DUMP : constantes
                     const uint32_t* w = (const uint32_t*)u.addr;
                     char b[320];

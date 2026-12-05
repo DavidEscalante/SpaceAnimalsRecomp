@@ -13,6 +13,11 @@
 # Le même fichier de correctif ajoute vkCmdEncodeMetalRECOMP : le jeu y encode son propre travail Metal (MetalFX,
 # runtime/os/metalfx.cpp) au bon endroit d'un tampon de commandes Vulkan. Sans lui, MetalFX reste coupé.
 #
+# Et le cache de pipelines est lu en parallèle (2026-12-05) : MoltenVK compilait ses bibliothèques une par une, et macOS
+# n'accepte que 2 compilations à la fois par défaut (≈ 7 min après chaque reconstruction du jeu). Le temps de la lecture,
+# MoltenVK demande à Metal son maximum et compile avec autant de fils : 1 982 bibliothèques en 51 s sur i9-10900KF.
+# MVK_RECOMP_PARALLEL_CACHE=0 : une à la fois, comme avant (essais).
+#
 #   build_moltenvk.sh [dossier de travail, défaut ~/.cache/starfox-moltenvk]
 set -euo pipefail
 ICI="$(cd "$(dirname "$0")" && pwd)"

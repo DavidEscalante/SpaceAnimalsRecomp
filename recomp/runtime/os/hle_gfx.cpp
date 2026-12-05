@@ -10,6 +10,9 @@
 // Le rendu réel (commandes, shaders) n'est pas encore traduit : la présentation affiche, dans une
 // fenêtre hôte, la dernière couleur d'effacement de la texture présentée (preuve de la boucle).
 #include "gfx.h"
+#ifdef __APPLE__
+#include "live.h"
+#endif
 #include "nvn.h"
 #include "scanline.h"
 #include "settings.h"
@@ -227,10 +230,12 @@ void vi_hdr_status(CPUState* ctx) {   // (bool*, HdrOutputFormat*, u16*, Display
     const bool hdr = !sonde && gfx_hdr_wanted() && vkr::hdr_output();
     static int dits = 0;
     if (dits++ < 3)
-        HLOG("vi", "the game asks whether the display is HDR: %s", sonde ? "yes (RECOMP_HDR_PROBE)" : hdr ? "yes (HDR10)" : "no");
+        HLOG("vi", "the game asks whether the display is HDR: %s (peak %d nits)",
+             sonde ? "yes (RECOMP_HDR_PROBE)" : hdr ? "yes (HDR10)" : "no",
+             sonde ? (int)sonde_nits : hdr ? gfx_hdr_peak() : 0);
     if (A(0)) *P<uint8_t>(A(0)) = sonde || hdr ? 1 : 0;
     if (A(1)) *P<uint32_t>(A(1)) = sonde ? sonde_fmt : hdr ? 1 : 0;
-    if (A(2)) *P<uint16_t>(A(2)) = sonde ? (uint16_t)sonde_nits : hdr ? (uint16_t)settings().hdr_peak : 0;
+    if (A(2)) *P<uint16_t>(A(2)) = sonde ? (uint16_t)sonde_nits : hdr ? (uint16_t)gfx_hdr_peak() : 0;
     R(ctx, 0);
 }
 void vi_paper_white(CPUState* ctx) {
@@ -240,6 +245,9 @@ void vi_paper_white(CPUState* ctx) {
 void vi_refresh_rate(CPUState* ctx) {   // nn::vi::RefreshRate : u32 en Hz (le moteur pré-remplit 60)
     if (A(0)) *P<uint32_t>(A(0)) = refresh_hz();
     R(ctx, 0);
+#ifdef __APPLE__
+    live::pump(ctx);   // réglages changés dans le menu, sans relancer
+#endif
 }
 void vi_max_resolution(CPUState* ctx) {   // nn::vi::BufferMaxResolution : énumération u32 (0..3)
     if (A(0)) *P<uint32_t>(A(0)) = (uint32_t)display_mode();

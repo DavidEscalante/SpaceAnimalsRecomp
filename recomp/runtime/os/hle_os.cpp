@@ -10,6 +10,7 @@
 // internes au SDK (nn::async) passent par le dispatch grâce à recomp/hooks.txt.
 #include "hos.h"
 #include "nvn.h"
+#include "cadence_fin.h"
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -355,6 +356,7 @@ void hle_os_init() {
             RecompFn fn = eng_jump;
             rt_register_functions(&a, &fn, 1);
             n++;
+            cadence_fin_register(m.base);
             if (getenv("RECOMP_LG_LOG")) {
                 uint64_t b = m.base + 0xb8f3c40;
                 // (pas rt_lookup ici : avant rt_dispatch_finalize, il trie la table de façon instable et les

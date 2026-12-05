@@ -438,8 +438,21 @@ bool dlss_prevu() {
 
 // Ce qui sert quand le DLSS ne sert pas : le FSR d'AMD, ou MetalFX sous macOS (metalfx.cpp).
 #ifdef __APPLE__
-namespace repli = hos::mfx;
-constexpr const char* kNomRepli = "MetalFX";
+// TEST (2026-12-05) : FSR 3.1 s'il est demandé (fsr.cpp), sinon MetalFX
+namespace repli {
+double echelle() { return fsr::mode_demande() ? fsr::echelle() : mfx::echelle(); }
+bool pret() { return fsr::pret() || mfx::pret(); }
+void couper(const char* r) { fsr::pret() ? fsr::couper(r) : mfx::couper(r); }
+const char* description() { return fsr::pret() ? fsr::description() : mfx::description(); }
+bool fonction_prete(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    return fsr::pret() ? fsr::fonction_prete(a, b, c, d) : mfx::fonction_prete(a, b, c, d);
+}
+void menage(uint64_t fini) { fsr::pret() ? fsr::menage(fini) : mfx::menage(fini); }
+bool evaluer(VkCommandBuffer cb, const dlss::Evaluation& e, uint64_t serie) {
+    return fsr::pret() ? fsr::evaluer(cb, e, serie) : mfx::evaluer(cb, e, serie);
+}
+}  // namespace repli
+#define kNomRepli (hos::fsr::pret() ? "FSR" : "MetalFX")
 #else
 namespace repli = hos::fsr;
 constexpr const char* kNomRepli = "FSR";
@@ -448,6 +461,9 @@ constexpr const char* kNomRepli = "FSR";
 const char* technique() { return !g.pret && repli::pret() ? kNomRepli : "DLSS"; }
 
 double echelle_dlss() {
+#ifdef __APPLE__
+    return repli::echelle();   // lue à chaque fois : le menu change render_scale en jeu
+#endif
     static const double e = [] {
         static const double echelles[] = {0, 0, 2.0 / 3.0, 0.58, 0.5, 1.0 / 3.0};
         const int mode = settings().dlss;

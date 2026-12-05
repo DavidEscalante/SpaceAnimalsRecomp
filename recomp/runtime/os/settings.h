@@ -75,6 +75,12 @@ struct Settings {
     // MetalFX de macOS à la place de l'anticrénelage temporel du jeu (metalfx.cpp) : 0 non, 1 natif, 2 qualité (67 %),
     // 3 équilibré (59 %), 4 performances (50 %). De 2 à 4, l'échelle du rendu 3D suit le mode au lieu de render_scale.
     int metalfx = 0;
+    // macOS (clé upscaler) : qui fait le travail demandé par metalfx : 0 MetalFX, 1 le FSR 3.1 d'AMD (fsr.cpp, il faut
+    // fsr/libffx_fsr3_mac.dylib à côté du jeu ; sinon MetalFX). fsr_sharpness vaut alors pour lui.
+    int upscaler = 0;
+    // Netteté des textures quand la 3D est rendue plus petite que l'écran (clé texture_detail) : 0 celle du jeu (la
+    // moitié du biais de mipmap usuel), 1 nette (le biais entier), 2 la plus nette (un niveau de plus). Vaut tout de suite.
+    int texture_detail = 0;
     // Carte graphique (clé gpu, écrite par la page Graphismes du launcher ; RECOMP_GPU pour les essais) : « auto », ou
     // un texte contenu dans le nom de la carte voulue (le launcher écrit le nom complet). Choix dans vk_render.cpp
     // (choisir_carte) : la première carte dont le nom le contient ; sinon la carte dédiée qui a le plus de mémoire vidéo.
@@ -162,7 +168,7 @@ struct Settings {
     // « auto » (défaut) : sous macOS, quand l'écran est en HDR au lancement ; ailleurs, comme « false ».
     enum { HDR_AUTO, HDR_OUI, HDR_NON };
     int hdr = HDR_AUTO;
-    int hdr_peak = 400;           // 400 à 10000
+    int hdr_peak = 0;             // 400 à 10000 ; 0 = « auto » : ce qu'annonce l'écran (macOS), sinon 400
     int hdr_paper_white = 203;    // 80 à 500
     // Mode souris du jeu (hle_kbm.cpp) : la manette émulée devient une paire de Joy-Con 2 (svc_hid.cpp) et la souris
     // du PC devient le capteur souris du Joy-Con 2 droit, que le jeu suit dans son mode souris. Le clavier pilote

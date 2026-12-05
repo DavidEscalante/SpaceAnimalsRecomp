@@ -18,6 +18,9 @@
 #include "stick_response.h"
 #include "menu_ui.h"
 #include "scanline.h"
+#ifdef __APPLE__
+#include "live.h"
+#endif
 #include "settings.h"
 
 #include <atomic>
@@ -34,6 +37,9 @@
 namespace hos {
 namespace mfx {
 bool en_service(uint32_t* rw, uint32_t* rh, uint32_t* ow, uint32_t* oh);   // metalfx.cpp (metalfx.h demande Vulkan)
+}
+namespace fsr {
+bool en_service(uint32_t* rw, uint32_t* rh, uint32_t* ow, uint32_t* oh);   // fsr.cpp
 }
 namespace menu {
 namespace {
@@ -93,8 +99,12 @@ const Texte TEXTES[] = {
     {"cadence_aide", "Chaque image est montrée à un instant fixe, pour un défilement régulier. À désactiver si l'image saccade.",
      "Each frame is shown at a fixed instant, for smooth scrolling. Turn it off if the picture stutters."},
     {"hdr", "HDR", "HDR"},
-    {"hdr_aide", "Expérimental. Auto : activé quand l'écran est en HDR au lancement.",
-     "Experimental. Auto: on when the screen is in HDR at start."},
+    {"hdr_aide", "Essayé sur un seul écran de 400 nits. Auto : activé quand l'écran est en HDR au lancement.",
+     "Tested on one 400-nit screen. Auto: on when the screen is in HDR at start."},
+    {"hdr_pic", "Luminosité max de l'écran", "Screen peak brightness"},
+    {"hdr_pic_aide", "La luminosité maximale de votre écran en HDR, en nits. Auto : ce que l'écran annonce, sinon 400. Le jeu y ajuste ses hautes lumières.",
+     "Your screen's maximum HDR brightness, in nits. Auto: what the screen reports, otherwise 400. The game fits its highlights to it."},
+    {"hdr_pic_auto", "Auto", "Auto"},
     {"brouillard", "Brouillard", "Fog"},
     {"brouillard_aide", "Brouillard volumétrique du jeu. Désactivé : bien plus rapide sur une petite carte graphique (Steam Deck).",
      "The game's volumetric fog. Off: much faster on a small graphics card (Steam Deck)."},
@@ -119,18 +129,25 @@ const Texte TEXTES[] = {
     {"centre_0", "Aucun", "Off"},
     {"centre_1", "Doux", "Gentle"},
     {"centre_2", "Vif", "Quick"},
+#ifdef __APPLE__
+    {"echelle", "Résolution de rendu", "Render resolution"},
+#else
     {"echelle", "Rendu 3D", "3D rendering"},
+#endif
+#ifdef __APPLE__
     {"echelle_aide",
      "Taille à laquelle la 3D est dessinée, avant d'être agrandie à celle de l'écran. Plus bas : plus rapide, moins net. "
-     "Gauche et droite : de 1 % en 1 %. Avec MetalFX en Perso, c'est MetalFX qui agrandit.",
-     "Size the 3D is drawn at, before being enlarged to your screen. Lower: faster, softer. Left and right: in steps of "
-     "1%. With MetalFX on Custom, MetalFX does the enlarging."},
-    {"par_metalfx", "Réglé par MetalFX", "Set by MetalFX"},
-    {"echelle_imposee_aide",
-     "En Qualité, Équilibré et Performances, MetalFX choisit cette taille. Pour la choisir vous-même, mettez la mise à "
-     "l'échelle (MetalFX) sur Non, Natif ou Perso.",
-     "On Quality, Balanced and Performance, MetalFX picks this size. To choose your own, set Upscaling (MetalFX) to Off, "
-     "Native or Custom."},
+     "Avec un agrandisseur, la qualité ci-dessus la choisit ; prenez Perso pour la régler vous-même. Vaut à la fermeture "
+     "de ce menu.",
+     "Size the 3D is drawn at, before being enlarged to your screen. Lower: faster, softer. With an upscaler, the quality "
+     "above picks it; choose Custom there to set it yourself. Applies when you close this menu."},
+#else
+    {"echelle_aide",
+     "Échelle du rendu 3D. Sous 100 % (expérimental), la 3D est rendue plus petite puis agrandie : plus rapide, moins net. "
+     "Sans effet quand le DLSS ou le FSR agrandit l'image.",
+     "Scale of the 3D rendering. Below 100% (experimental), 3D is rendered smaller then enlarged: faster, less sharp. "
+     "No effect when DLSS or FSR enlarges the picture."},
+#endif
     {"dlss", "DLSS (NVIDIA)", "DLSS (NVIDIA)"},
 #ifdef _WIN32
     {"dlss_aide",
@@ -171,14 +188,36 @@ const Texte TEXTES[] = {
     {"nettete", "Netteté du FSR", "FSR sharpening"},
     {"nettete_aide", "Netteté ajoutée par le FSR. Vaut tout de suite ; sans effet quand le FSR ne sert pas.",
      "Sharpening added by FSR. Applies at once; no effect when FSR is not in use."},
-    {"metalfx", "Mise à l'échelle (MetalFX)", "Upscaling (MetalFX)"},
-    {"metalfx_aide",
-     "Le MetalFX d'Apple remplace l'anticrénelage du jeu. Natif ou Perso : suit « Rendu 3D ». De Qualité à "
-     "Performances : taille choisie pour vous. Sous 100 % : plus rapide, parfois moins net ou avec des traînées.",
-     "Apple's MetalFX replaces the game's anti-aliasing. Native or Custom: follows 3D rendering. Quality to "
-     "Performance: size picked for you. Below 100%: faster, sometimes softer or with trails."},
-    {"metalfx_natif", "Natif (100 %)", "Native (100%)"},
-    {"metalfx_perso", "Perso", "Custom"},
+    {"sans_fsr", "Avec le FSR seulement", "With FSR only"},
+    {"textures", "Détail des textures", "Texture detail"},
+    {"textures_aide",
+     "Textures plus nettes quand la 3D est rendue plus petite que l'écran. Trop net, les détails fins peuvent "
+     "scintiller en mouvement. Vaut tout de suite.",
+     "Sharper textures when 3D is rendered smaller than the screen. Pushed too far, fine detail may shimmer in "
+     "motion. Applies at once."},
+    {"textures_0", "Celui du jeu", "Game default"},
+    {"textures_1", "Net", "Sharp"},
+    {"textures_2", "Le plus net", "Sharpest"},
+    {"sans_agrandissement", "Sous 100 % seulement", "Below 100% only"},
+    {"agrandisseur", "Méthode de mise à l'échelle", "Resolution scaling method"},
+    {"qualite", "Qualité d'agrandissement", "Upscaling quality"},
+    {"qualite_aide",
+     "Choisit la résolution de rendu : Natif 100 %, Qualité 67 %, Équilibré 59 %, Performances 50 %, ou Perso pour la "
+     "régler vous-même. Vaut à la fermeture de ce menu.",
+     "Picks the render resolution: Native 100%, Quality 67%, Balanced 59%, Performance 50%, or Custom to set it yourself. "
+     "Applies when you close this menu."},
+    {"q_natif", "Natif", "Native"},
+    {"q_qual", "Qualité", "Quality"},
+    {"q_equi", "Équilibré", "Balanced"},
+    {"q_perfo", "Performances", "Performance"},
+    {"q_perso", "Perso", "Custom"},
+    {"sans_methode", "Avec un agrandisseur seulement", "With an upscaler only"},
+    {"agrandisseur_aide",
+     "Qui agrandit la 3D quand elle est dessinée plus petite que l'écran (« Résolution de rendu » ci-dessous). Aucun : le jeu seul. "
+     "MetalFX (Apple) ou FSR (AMD) remplacent aussi son anticrénelage, y compris à 100 %.",
+     "What enlarges the 3D when it is drawn smaller than your screen (render resolution below). None: the game on its own. "
+     "MetalFX (Apple) or FSR (AMD) also replace its anti-aliasing, even at 100%."},
+    {"sans_moteur", "Aucun", "None"},
     {"aucune", "Aucune", "Off"},
     {"carte", "Carte graphique", "Graphics card"},
     {"carte_auto", "Automatique", "Automatic"},
@@ -448,6 +487,7 @@ std::string pourcent(int v) {
 
 // ---------------------------------------------------------------- valeurs du menu
 // Une valeur entière par ligne, telle que le menu la montre ; `vers` les rend aux réglages (Settings).
+constexpr int kPicAuto = 350;   // curseur de luminosité : le cran sous 400 vaut « auto »
 struct Choix {
     int plein_ecran = 1;   // 0 fenêtré, 1 plein écran sans bordure
     int resolution = 0;    // 0 auto, puis kResolutions
@@ -455,7 +495,9 @@ struct Choix {
     int echelle = 100;     // rendu 3D, en % (Settings::render_scale)
     int dlss = 0;          // Settings::dlss
     int dlss_modele = 0;   // 0 DLSS 4, 1 DLSS 4.5
-    int metalfx = 0;       // Settings::metalfx (macOS)
+    int agrandisseur = 0;  // macOS : 0 aucun, 1 MetalFX, 2 FSR 3.1 (Settings::metalfx et upscaler)
+    int qualite = 4;       // macOS : rang dans kQualites, 4 = perso (pas un réglage : déduit de render_scale)
+    int textures = 0;      // Settings::texture_detail (macOS)
     int fsr = 0;           // Settings::fsr
     int fsr_version = 0;   // 0 auto, 1 FSR 3.1, 2 FSR 4
     int nettete = 0;       // 0 à 100
@@ -476,6 +518,7 @@ struct Choix {
     int souris_centre = 1;      // mouse_steer_center
     int souris_inverse = 1;     // mouse_steer_invert_y
     int hdr = 0;           // Settings::hdr (ligne montrée sous macOS)
+    int hdr_pic = kPicAuto;   // Settings::hdr_peak, kPicAuto pour « auto »
     int stick_vu = 0;      // page des sticks : celui qu'on règle (0 gauche, 1 droit ; pas un réglage)
     int courbe_g = 0, courbe_d = 0;            // Settings::stick_response
     int zone_g = 10, zone_d = 10;              // Settings::stick_deadzone
@@ -485,7 +528,9 @@ struct Choix {
     int appui_g = 24, appui_d = 24;            // Settings::trigger_point
 };
 constexpr int kResolutions[] = {0, 720, 1080, 1440, 2160};
+constexpr int kQualites[] = {100, 67, 59, 50};   // macOS : natif, qualité, équilibré, performances
 Choix g_c, g_depart;
+std::atomic<bool> g_demarrage{false};   // écran de démarrage (le jeu n'est pas lancé)
 std::vector<std::string> g_cartes;
 
 template <size_t N>
@@ -511,7 +556,12 @@ Choix choix_de(const Settings& s) {
     c.echelle = std::clamp(s.render_scale, kEchelleMin, 100);
     c.dlss = std::clamp(s.dlss, 0, 5);
     c.dlss_modele = s.dlss_modele == 2;
-    c.metalfx = std::clamp(s.metalfx, 0, 4);
+#ifdef __APPLE__
+    c.agrandisseur = !s.metalfx ? 0 : s.upscaler == 1 && hote::fsr_mac() ? 2 : 1;
+    for (int i = 0; i < 4; i++)
+        if (c.echelle == kQualites[i]) c.qualite = i;
+#endif
+    c.textures = std::clamp(s.texture_detail, 0, 2);
     c.fsr = std::clamp(s.fsr, 0, 5);
     c.fsr_version = s.fsr_version == 3 ? 1 : s.fsr_version == 4 ? 2 : 0;
     c.nettete = std::clamp(s.fsr_sharpness, 0, 100);
@@ -531,6 +581,7 @@ Choix choix_de(const Settings& s) {
     c.souris_inverse = s.mouse_steer_invert_y;
     c.souris_vitesse = std::clamp(s.mouse_speed, 10, 1000);
     c.hdr = std::clamp(s.hdr, 0, 2);
+    c.hdr_pic = s.hdr_peak ? std::clamp(s.hdr_peak, 400, 10000) : kPicAuto;
     c.courbe_g = std::clamp(s.stick_response[0], 0, 4), c.courbe_d = std::clamp(s.stick_response[1], 0, 4);
     c.p1_g = s.stick_curve[0][0], c.p2_g = s.stick_curve[0][1], c.p3_g = s.stick_curve[0][2];
     c.p1_d = s.stick_curve[1][0], c.p2_d = s.stick_curve[1][1], c.p3_d = s.stick_curve[1][2];
@@ -549,7 +600,11 @@ void vers(const Choix& c, Settings& s) {
     s.render_scale = c.echelle;
     s.dlss = c.dlss;
     s.dlss_modele = c.dlss_modele ? 2 : 1;
-    s.metalfx = c.metalfx;
+#ifdef __APPLE__
+    s.metalfx = c.agrandisseur ? 1 : 0;   // « native » : la taille est celle de render_scale
+    if (c.agrandisseur) s.upscaler = c.agrandisseur == 2;
+#endif
+    s.texture_detail = c.textures;
     s.fsr = c.fsr;
     s.fsr_version = c.fsr_version == 1 ? 3 : c.fsr_version == 2 ? 4 : 0;
     s.fsr_sharpness = c.nettete;
@@ -568,6 +623,7 @@ void vers(const Choix& c, Settings& s) {
     s.mouse_steer_invert_y = c.souris_inverse != 0;
     s.mouse_speed = c.souris_vitesse;
     s.hdr = c.hdr;
+    s.hdr_peak = c.hdr_pic < 400 ? 0 : c.hdr_pic;
     s.stick_response[0] = c.courbe_g, s.stick_response[1] = c.courbe_d;
     s.stick_deadzone[0] = c.zone_g, s.stick_deadzone[1] = c.zone_d;
     s.stick_outer[0] = c.bord_g, s.stick_outer[1] = c.bord_d;
@@ -594,17 +650,27 @@ std::string taille_3d(double echelle) {
     snprintf(t, sizeof t, "%ld×%ld", std::lround(w * e), std::lround(h * e));
     return t;
 }
+#ifdef __APPLE__
+std::string tx_agrandisseur(int v);
+std::string tx_echelle(int v) {   // « 67 % · 2305×965 (FSR 3.1) »
+    std::string t = pourcent(v) + " · " + taille_3d(v / 100.0);
+    if (g_c.agrandisseur) t += " (" + tx_agrandisseur(g_c.agrandisseur) + ")";
+    return t;
+}
+std::string tx_qualite(int v) {
+    static const char* const t[] = {"q_natif", "q_qual", "q_equi", "q_perfo", "q_perso"};
+    return T(t[std::clamp(v, 0, 4)]);
+}
+#else
 std::string tx_echelle(int v) { return pourcent(v) + " · " + taille_3d(v / 100.0); }
+#endif
 std::string tx_dlss(int v) {
     static const char* const t[] = {"non", "dlss_dlaa", "q_qualite", "dlss_equilibre", "q_perf", "q_ultra"};
     return T(t[std::clamp(v, 0, 5)]);
 }
 std::string tx_dlss_modele(int v) { return T(v ? "dlss_45" : "dlss_4"); }
-std::string tx_metalfx(int v) {
-    if (v == 1 && g_c.echelle < 100) return std::string(T("metalfx_perso")) + " (" + pourcent(g_c.echelle) + ")";
-    static const char* const t[] = {"non", "metalfx_natif", "q_qualite", "fsr_equilibre", "q_perf"};
-    return T(t[std::clamp(v, 0, 4)]);
-}
+std::string tx_textures(int v) { return T(v == 2 ? "textures_2" : v == 1 ? "textures_1" : "textures_0"); }
+std::string tx_agrandisseur(int v) { return v == 2 ? "FSR 3.1" : v == 1 ? "MetalFX" : T("sans_moteur"); }
 std::string tx_fsr(int v) {
     static const char* const t[] = {"non", "fsr_natif", "q_qualite", "fsr_equilibre", "q_perf", "q_ultra"};
     return T(t[std::clamp(v, 0, 5)]);
@@ -627,6 +693,11 @@ std::string tx_souris(int v) { return T(v == 2 ? "souris_vise" : v == 1 ? "souri
 std::string tx_centre(int v) { return T(v == 0 ? "centre_0" : v == 2 ? "centre_2" : "centre_1"); }
 std::string tx_invites(int v) { return v ? T("invites_manette") : "Switch"; }
 std::string tx_hdr(int v) { return T(v == Settings::HDR_OUI ? "oui" : v == Settings::HDR_NON ? "non" : "auto"); }
+std::string tx_nits(int v) {
+    if (v >= 400) return std::to_string(v) + " nits";
+    const int p = hote::pic_ecran();   // « auto » : la valeur qui servira
+    return std::string(T("hdr_pic_auto")) + " · " + std::to_string(p ? std::clamp(p, 400, 10000) : 400) + " nits";
+}
 std::string tx_taille(int v) { return T(v == 0 ? "taille_1" : v == 2 ? "taille_3" : "taille_2"); }
 std::string tx_cote(int v) { return T(v ? "cote_d" : "cote_g"); }
 std::string tx_courbe(int v) { return T(("courbe_" + std::to_string(v)).c_str()); }
@@ -634,7 +705,31 @@ std::string tx_courbe(int v) { return T(("courbe_" + std::to_string(v)).c_str())
 // ---- réglages qui valent tout de suite ----
 void ap_aff(int v) { hote::plein_ecran(v != 0); }
 void ap_nettete(int v) { settings_vivants().fsr_sharpness = v; }
+void ap_textures(int v) { settings_vivants().texture_detail = v; }
 void ap_vib(int v) { settings_vivants().vibration = v; }
+#ifdef __APPLE__
+// Sans relancer (2026-12-05). La cadence est relue à chaque image ; le rendu 3D est une variable du moteur
+// (live.cpp). Rendu 3D : appliqué à la fermeture du menu (le moteur refait ses images à chaque taille). Écran de
+// démarrage : rien à faire, le jeu n'est pas lancé et relira recomp.ini.
+void ap_hz(int v) { settings_vivants().refresh_rate = v; }
+int g_echelle_a_faire = 0;
+void ap_echelle(int v) {
+    if (!g_demarrage) g_echelle_a_faire = v;
+}
+void ap_qualite(int v) {
+    if (v >= 4) return;   // perso : la taille reste, le curseur s'allume
+    g_c.echelle = kQualites[v];
+    ap_echelle(g_c.echelle);
+}
+void appliquer_curseurs() {
+    if (!g_echelle_a_faire) return;
+    settings_vivants().render_scale = g_echelle_a_faire;
+    const float e = g_echelle_a_faire / 100.f;
+    hos::live::set_float("render.resolution_scale_console", e);
+    hos::live::set_float("render.resolution_scale", e);
+    g_echelle_a_faire = 0;
+}
+#endif
 void ap_volume(int v) { audio_out::set_volume(v); }
 void ap_fps(int v) { settings_vivants().show_fps = v != 0; }
 void ap_taille(int v) { settings_vivants().menu_size = v + 1; }
@@ -713,7 +808,11 @@ void lignes_init() {
 #else
         const int haut = std::max(240, g_c.hz);
 #endif
+#ifdef __APPLE__
+        Ligne l{V_GRAPHISMES, G_CURSEUR, "hz", &Choix::hz, 30, haut, 1, tx_hz, false, "refresh_rate", ap_hz};
+#else
         Ligne l{V_GRAPHISMES, G_CURSEUR, "hz", &Choix::hz, 30, haut, 1, tx_hz, true, "refresh_rate"};
+#endif
         g_lignes.push_back(l);
     }
 #ifdef __APPLE__
@@ -724,17 +823,30 @@ void lignes_init() {
     choix(V_GRAPHISMES, "cadence", &Choix::cadence, 1, tx_oui_non, false, "frame_pacing", ap_cadence);
 #ifdef __APPLE__
     choix(V_GRAPHISMES, "hdr", &Choix::hdr, 2, tx_hdr, true, "hdr");
+    // montrée sauf avec HDR = non ; une valeur plus haute écrite dans recomp.ini reste atteignable
+    g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "hdr_pic", &Choix::hdr_pic, kPicAuto, std::max(2000, g_c.hdr_pic), 50, tx_nits, true,
+                        "hdr_peak"});
 #endif
-#ifdef __APPLE__   // ni DLSS (NVIDIA) ni FSR (bibliothèques de Windows) : MetalFX, au-dessus du rendu 3D qu'il peut imposer
-    choix(V_GRAPHISMES, "metalfx", &Choix::metalfx, 4, tx_metalfx, true, "metalfx");
+#ifdef __APPLE__   // ni DLSS (NVIDIA) ni FSR (bibliothèques de Windows) : qui agrandit, puis la taille du rendu 3D
+    choix(V_GRAPHISMES, "agrandisseur", &Choix::agrandisseur, hote::fsr_mac() ? 2 : 1, tx_agrandisseur, true, "metalfx");
+    choix(V_GRAPHISMES, "qualite", &Choix::qualite, 4, tx_qualite, false, "render_scale", ap_qualite);
 #endif
+#ifdef __APPLE__
+    g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "echelle", &Choix::echelle, kEchelleMin, 100, 1, tx_echelle, false,
+                        "render_scale", ap_echelle});
+#else
     g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "echelle", &Choix::echelle, kEchelleMin, 100, 1, tx_echelle, true,
                         "render_scale"});
+#endif
+#ifdef __APPLE__
+    if (hote::fsr_mac()) curseur(V_GRAPHISMES, "nettete", &Choix::nettete, 10, tx_nettete, "fsr_sharpness", ap_nettete);
+    choix(V_GRAPHISMES, "textures", &Choix::textures, 2, tx_textures, false, "texture_detail", ap_textures);
+#endif
 #ifndef __APPLE__
     choix(V_GRAPHISMES, "dlss", &Choix::dlss, 5, tx_dlss, true, "dlss");
     choix(V_GRAPHISMES, "dlss_modele", &Choix::dlss_modele, 1, tx_dlss_modele, true, "dlss_model");
 #endif
-#ifndef _WIN32   // brouillard volumétrique : réglage de la page Graphismes du launcher sous Linux (Steam Deck)
+#if !defined(_WIN32) && !defined(__APPLE__)   // brouillard volumétrique : réglage de la page Graphismes du launcher sous Linux (Steam Deck) ; pas sous macOS (rien à y gagner, et Venom 2 y perd ciel et sol)
     choix(V_GRAPHISMES, "brouillard", &Choix::brouillard, 1, tx_oui_non, true, "volumetric_fog");
 #endif
 #ifndef __APPLE__
@@ -820,6 +932,7 @@ std::vector<int> lignes_de(int vue) {
             (g_lignes[i].v != &Choix::position || g_c.vsync) &&
             (g_lignes[i].v != &Choix::souris_centre || g_c.souris == 1) &&
             (g_lignes[i].v != &Choix::souris_inverse || g_c.souris == 1) &&
+            (g_lignes[i].v != &Choix::hdr_pic || g_c.hdr != Settings::HDR_NON) &&
             (!g_lignes[i].sur_mesure || (g_c.stick_vu ? g_c.courbe_d : g_c.courbe_g) == stick::R_MESURE))
             v.push_back(i);
     return v;
@@ -865,7 +978,6 @@ std::chrono::steady_clock::time_point g_dir_t, g_t0;
 std::set<std::string> g_cles;   // clés de recomp.ini à écrire à la fermeture
 bool g_volume_change = false;
 bool g_volume_garde = true;     // le volume a pu être écrit pour le launcher
-std::atomic<bool> g_demarrage{false};   // écran de démarrage (le jeu n'est pas lancé)
 std::atomic<int> g_dem_reponse{0};
 int g_dem_sel = 0;
 uint32_t g_dem_avant = 0;
@@ -927,6 +1039,9 @@ void ouvrir() {
     g_ouvert = true;
 }
 void fermer() {
+#ifdef __APPLE__
+    appliquer_curseurs();
+#endif
     g_attente = 0;
     g_essai = false;
     g_confirme = false;
@@ -939,27 +1054,38 @@ void fermer() {
 bool bloquee(const Ligne& l) {
     return l.section == SEC_STICKS && l.genre == G_CURSEUR && !(l.cote ? g_c.courbe_d : g_c.courbe_g);
 }
-// rendu 3D choisi par MetalFX (Qualité à Performances) : la ligne se montre éteinte
-bool echelle_imposee(const Ligne& l) {
+// macOS : la qualité d'agrandissement choisit la résolution de rendu (sauf perso) ; sans agrandisseur, pas de qualité
+bool echelle_imposee(const Ligne& l) { return l.v == &Choix::echelle && g_c.agrandisseur && g_c.qualite < 4; }
+bool sans_methode(const Ligne& l) { return l.v == &Choix::qualite && !g_c.agrandisseur; }
+// netteté du FSR sous macOS : éteinte tant que le FSR ne sert pas
+bool sans_fsr(const Ligne& l) {
 #ifdef __APPLE__
-    return l.v == &Choix::echelle && g_c.metalfx >= 2;
+    return l.v == &Choix::nettete && g_c.agrandisseur != 2;
 #else
     (void)l;
     return false;
 #endif
 }
+// netteté des textures : sans objet quand la 3D est rendue à la taille de l'écran
+bool sans_agrandissement(const Ligne& l) { return l.v == &Choix::textures && g_c.echelle >= 100; }
 void changer(const Ligne& l, int v) {
     if (l.point >= 0) {   // courbe croissante : un point reste entre ses voisins
         const int bas = l.point ? g_c.*points_de(l.cote, l.point - 1) : 0;
         const int haut = l.point < 2 ? g_c.*points_de(l.cote, l.point + 1) : 100;
         v = std::clamp(v, bas, haut);
     }
-    if (!l.v || g_c.*l.v == v || bloquee(l) || echelle_imposee(l)) return;
+    if (!l.v || g_c.*l.v == v || bloquee(l) || echelle_imposee(l) || sans_methode(l) || sans_fsr(l) || sans_agrandissement(l)) return;
     g_c.*l.v = v;
     if (l.applique) l.applique(v);
     if (l.cle) g_cles.insert(l.cle);
     if (l.v == &Choix::souris) g_cles.insert("mouse_steer");   // les deux clés disent le choix
     if (l.v == &Choix::volume) g_volume_change = true;
+#ifdef __APPLE__   // écrits ensemble : un « quality » resté dans recomp.ini reprendrait sinon la main sur la taille choisie
+    if (l.v == &Choix::echelle) g_c.qualite = 4;   // taille choisie à la main (aussi sans agrandisseur) : perso
+    if (l.v == &Choix::agrandisseur || l.v == &Choix::echelle || l.v == &Choix::qualite)
+        g_cles.insert("metalfx"), g_cles.insert("render_scale");
+    if (l.v == &Choix::agrandisseur) g_cles.insert("upscaler");
+#endif
 }
 
 // ---- pages des contrôles : boutons de la manette, touches du clavier ----
@@ -1492,7 +1618,7 @@ Vu voir(int vue, int i) {
     const std::vector<int> lv = lignes_de(vue);
     const Ligne& l = g_lignes[lv[i]];
     v.genre = l.genre;
-    v.large = l.v == &Choix::echelle;
+    v.large = l.v == &Choix::echelle || l.v == &Choix::hdr_pic;
     v.nom = T(l.nom);
     v.aide = T((std::string(l.nom) + "_aide").c_str());
     if (l.v) {
@@ -1512,15 +1638,29 @@ Vu voir(int vue, int i) {
         v.valeur = pourcent(l.v == &Choix::zone_g ? 24 : l.v == &Choix::zone_d ? 27 : 100) + "  " + T("fixe");
         v.aide = T("zones_fixes");
     }
-    if (echelle_imposee(l)) {
-        static const double echelles[] = {0, 0, 1.0 / 1.5, 1.0 / 1.7, 0.5};   // comme metalfx.cpp
-        const double e = echelles[std::clamp(g_c.metalfx, 2, 4)];
+    if (sans_fsr(l)) {
         v.eteinte = true;
         v.genre = G_CHOIX;
-        v.valeur = std::string(T("par_metalfx")) + " (" + pourcent((int)std::lround(e * 100)) + " · " + taille_3d(e) + ")";
-        v.aide = T("echelle_imposee_aide");
+        v.valeur = T("sans_fsr");
         v.relance = false;
         v.demande = nullptr;
+    }
+    if (sans_agrandissement(l)) {
+        v.eteinte = true;
+        v.genre = G_CHOIX;
+        v.valeur = T("sans_agrandissement");
+    }
+#ifdef __APPLE__
+    if (l.v == &Choix::qualite && g_c.agrandisseur) v.nom = tx_agrandisseur(g_c.agrandisseur);   // « FSR 3.1 » : Qualité
+#endif
+    if (echelle_imposee(l)) {
+        v.eteinte = true;
+        v.genre = G_CHOIX;
+    }
+    if (sans_methode(l)) {
+        v.eteinte = true;
+        v.genre = G_CHOIX;
+        v.valeur = T("sans_methode");
     }
     // cadence réelle avec la synchronisation par balayage
     if ((l.v == &Choix::vsync || l.v == &Choix::hz) && g_c.vsync && scanline::refresh_hz() > 0) {
@@ -1709,7 +1849,12 @@ void dessiner_menu(ui::Ctx& c) {
         if (v.genre == G_CURSEUR) {
             const float fl = 16 * s, piste = 190 * s, ep = 3 * s;
             // place de la valeur : fixe, pour que la piste ne bouge pas pendant qu'on la tire
-            const float nombre = v.large ? std::max(64 * s, taille_de(c.f.gras, px, "100% · 8888×8888").x + 16 * s) : 64 * s;
+#ifdef __APPLE__   // la résolution de rendu y ajoute le nom de l'agrandisseur
+            const char* const long_max = "100% · 8888×8888 (MetalFX)";
+#else
+            const char* const long_max = "100% · 8888×8888";
+#endif
+            const float nombre = v.large ? std::max(64 * s, taille_de(c.f.gras, px, long_max).x + 16 * s) : 64 * s;
             const float x1 = xr - fl - nombre, x0 = x1 - piste;
             c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x1, ym + ep), alpha(kVertFonce, 0.45f), ep);
             c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x0 + piste * v.part, ym + ep), choisi ? kVert : kVertFonce, ep);
@@ -1922,11 +2067,12 @@ void dessiner_compteur(ui::Ctx& c) {
     const float m = 12 * s, pad_x = 9 * s, hh = px + 10 * s;
     // en haut à droite ; HUD aux bords (hud_edges, écran large) : le compteur de mission y est, donc en bas à gauche,
     // au-dessus du rappel de la touche du menu quand il est affiché
-    // seconde ligne, plus petite, quand MetalFX travaille : part de la taille de sortie et taille rendue
+    // seconde ligne, plus petite, quand MetalFX ou le FSR travaille : part de la taille de sortie et taille rendue
     char u[64] = "";
     uint32_t rw = 0, rh = 0, ow = 0, oh = 0;
-    if (mfx::en_service(&rw, &rh, &ow, &oh) && ow)
-        snprintf(u, sizeof u, "MetalFX %s · %u×%u", pourcent((int)std::lround(rw * 100.0 / ow)).c_str(), rw, rh);
+    const char* qui = mfx::en_service(&rw, &rh, &ow, &oh) ? "MetalFX" : fsr::en_service(&rw, &rh, &ow, &oh) ? "FSR" : nullptr;
+    if (qui && ow)
+        snprintf(u, sizeof u, "%s %s · %u×%u", qui, pourcent((int)std::lround(rw * 100.0 / ow)).c_str(), rw, rh);
     const float px2 = 12 * s, h2 = u[0] ? px2 + 7 * s : 0;
     const float larg = std::max(tt.x, u[0] ? taille_de(c.f.texte, px2, u).x : 0.0f) + 2 * pad_x;
     ImVec2 b(c.w - m, m + hh + h2), a(b.x - larg, m);

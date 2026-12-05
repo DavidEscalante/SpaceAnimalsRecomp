@@ -31,6 +31,7 @@
 #include <mach/vm_page_size.h>
 #include <mach/vm_statistics.h>
 #include <libproc.h>
+#include <sys/event.h>
 #include <sys/sysctl.h>
 #else
 #include <malloc.h>
@@ -118,6 +119,29 @@ inline int QueryPerformanceFrequency(LARGE_INTEGER* f) {
     f->QuadPart = 1000000000ll;
     return 1;
 }
+#ifdef __APPLE__
+// macOS : nanosleep réveille en retard de plusieurs millisecondes (regroupement des minuteries : 24 ms demandés,
+// ~31 dormis ; crédits de fin à 28 img/s). Minuterie kqueue « critique » (non regroupée) : retard ~0,1 ms, une file
+// par fil. RECOMP_COARSE_SLEEP=1 : ancien comportement (essais).
+struct PlatKq {
+    int fd = kqueue();
+    ~PlatKq() {
+        if (fd >= 0) close(fd);
+    }
+};
+// Faux : minuterie indisponible (l'appelant retombe sur nanosleep).
+inline bool plat_minuterie_precise(uint64_t ns) {
+    static const bool grossier = getenv("RECOMP_COARSE_SLEEP") != nullptr;
+    if (grossier) return false;
+    static thread_local PlatKq kq;
+    if (kq.fd < 0) return false;
+    struct kevent64_s ev, recu;
+    EV_SET64(&ev, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_NSECONDS | NOTE_CRITICAL, (int64_t)ns, 0, 0, 0);
+    const int n = kevent64(kq.fd, &ev, 1, &recu, 1, 0, nullptr);
+    if (n < 0) return errno == EINTR;   // signal : l'appelant recalcule le reste et réarme
+    return n == 0 || !(recu.flags & EV_ERROR);
+}
+#endif
 // Sommeil précis (CLOCK_MONOTONIC absolu : pas de dérive si un signal interrompt l'attente)
 inline void plat_sleep_ns(int64_t ns) {
     if (ns <= 0) return;
@@ -125,12 +149,13 @@ inline void plat_sleep_ns(int64_t ns) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const uint64_t fin = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + (uint64_t)ns;
 #ifdef __APPLE__
-    // macOS : pas de clock_nanosleep ; nanosleep relatif, recalculé après une interruption
+    // macOS : pas de clock_nanosleep ; minuterie précise, sinon nanosleep relatif ; reste recalculé à chaque tour
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &ts);
         const uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
         if (now >= fin) return;
         const uint64_t r = fin - now;
+        if (plat_minuterie_precise(r)) continue;
         timespec d{(time_t)(r / 1000000000ull), (long)(r % 1000000000ull)};
         if (nanosleep(&d, nullptr) == 0) return;
     }

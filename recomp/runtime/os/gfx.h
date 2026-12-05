@@ -27,6 +27,8 @@ void gfx_hdr_window();   // macOS : demande la haute luminosité (EDR) pour la f
 void gfx_loading(bool visible, int percent, const char* video);
 #endif
 bool gfx_hdr_wanted();   // réglage hdr, « auto » résolu avec l'écran de la fenêtre (macOS)
+int gfx_hdr_peak();          // luminosité maximale donnée au jeu : réglage hdr_peak, « auto » résolu avec l'écran
+int gfx_hdr_screen_peak();   // celle que l'écran annonce (macOS) ; 0 inconnue
 void gfx_status(const char* text);                     // état affiché dans le titre de la fenêtre (avant la 1re image)
 void gfx_count_frame(uint64_t frame);
 // écran virtuel (hle_gfx.cpp) : période de vblank en ticks du compteur invité (31,25 MHz), image affichée à un vblank

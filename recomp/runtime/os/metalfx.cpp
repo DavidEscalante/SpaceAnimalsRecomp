@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.h>
 
 #include "metalfx.h"
+#include "fsr.h"
 
 #ifdef __APPLE__
 #include "metalfx_metal.h"
@@ -65,6 +66,7 @@ int mode_demande() {
     static const int m = [] {
         const int mode = settings().metalfx;
         if (mode < 1 || mode > 4) return 0;
+        if (fsr::mode_demande()) return 0;   // upscaler = fsr, bibliothèque présente
         if (!mfx_metal::disponible()) {
             HLOG("metalfx", "no graphics card of this Mac supports the MetalFX temporal scaler: off");
             return 0;
@@ -130,6 +132,8 @@ bool evaluer(VkCommandBuffer cb, const dlss::Evaluation& e, uint64_t) {
     if (!fonction_prete(e.rw, e.rh, ow, oh)) {
         g.rw = e.rw, g.rh = e.rh, g.ow = ow, g.oh = oh;
         snprintf(g.desc, sizeof g.desc, "MetalFX, %s, %ux%u -> %ux%u", kModes[mode_demande()], e.rw, e.rh, ow, oh);
+        static int nlog = 0;
+        if (nlog++ < 40) HLOG("metalfx", "now %s", g.desc);
     }
     mfx_metal::Params p = {};
     p.rw = e.rw, p.rh = e.rh, p.ow = ow, p.oh = oh;

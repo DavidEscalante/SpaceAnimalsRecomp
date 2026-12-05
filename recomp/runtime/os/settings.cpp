@@ -61,9 +61,12 @@ hud_edges = false
 "async_shaders = false\n"
 #endif
 R"(
-; HDR (expérimental). auto : sous macOS, quand l'écran est en HDR au lancement. true ou false pour l'imposer.
-; HDR (experimental). auto: on macOS, when the screen is in HDR at start. true or false to force it.
+; HDR. auto : sous macOS, quand l'écran est en HDR au lancement. true ou false pour l'imposer.
+; HDR. auto: on macOS, when the screen is in HDR at start. true or false to force it.
 hdr = auto
+; Luminosité maximale de l'écran, en nits (400 à 10000). auto : sous macOS, ce que l'écran annonce, sinon 400.
+; Screen peak brightness in nits (400 to 10000). auto: on macOS, what the screen reports, otherwise 400.
+hdr_peak = auto
 
 ; Invites du jeu : true = elles montrent ce que vous utilisez (touches et souris, ou boutons de votre manette PlayStation
 ; ou Xbox) ; false = les boutons de la Switch.
@@ -271,13 +274,31 @@ fsr_sharpness = 0
 
 // macOS : MetalFX (2026-12-04)
 const char* const kCleMetalfx = R"(
-; MetalFX (macOS) à la place de l'anticrénelage du jeu : off, native (suit render_scale : à 100 anticrénelage seul, en
-; dessous MetalFX agrandit), ou quality (rendu 3D à 67 %), balanced (59 %) ou performance (50 %) : render_scale ne sert
-; alors pas. Sous macOS, render_scale accepte tout nombre entier de 50 à 100.
-; MetalFX (macOS) instead of the game's anti-aliasing: off, native (follows render_scale: at 100 anti-aliasing only,
-; below 100 MetalFX enlarges the picture), or quality (3D rendering at 67%), balanced (59%) or performance (50%):
-; render_scale is then not used. On macOS render_scale takes any whole number from 50 to 100.
+; MetalFX (macOS) à la place de l'anticrénelage du jeu : off, ou native. La taille de la 3D est celle de render_scale (tout
+; nombre entier de 50 à 100) : à 100 anticrénelage seul, en dessous MetalFX agrandit. quality, balanced et performance
+; sont encore compris : native avec render_scale à 67, 59 ou 50.
+; MetalFX (macOS) instead of the game's anti-aliasing: off, or native. The 3D size is render_scale (any whole number from
+; 50 to 100): at 100 anti-aliasing only, below 100 MetalFX enlarges the picture. quality, balanced and performance are
+; still read: native with render_scale at 67, 59 or 50.
 metalfx = off
+)";
+
+// macOS : FSR 3.1 au choix à la place de MetalFX (2026-12-05)
+const char* const kCleAgrandisseur = R"(
+; macOS : qui fait le travail demandé par metalfx ci-dessus : metalfx, ou fsr (FSR 3.1 d'AMD, il faut
+; fsr/libffx_fsr3_mac.dylib à côté du jeu ; sinon MetalFX). fsr_sharpness (0 à 100) vaut pour le FSR.
+; macOS: who does the work asked by metalfx above: metalfx, or fsr (AMD FSR 3.1, needs fsr/libffx_fsr3_mac.dylib
+; next to the game; MetalFX otherwise). fsr_sharpness (0 to 100) applies to FSR. The fsr key is for Windows.
+upscaler = metalfx
+)";
+
+// macOS : netteté des textures en mise à l'échelle (2026-12-05)
+const char* const kCleDetail = R"(
+; Netteté des textures quand la 3D est rendue plus petite que l'écran : game (celle du jeu), sharp ou sharpest. Des
+; textures plus nettes peuvent scintiller en mouvement.
+; Texture sharpness when 3D is rendered smaller than the screen: game (as the game does), sharp or sharpest. Sharper
+; textures may shimmer in motion.
+texture_detail = game
 )";
 
 // Apparu après la 1.0.3 (choix de la carte graphique dans le launcher)
@@ -455,6 +476,17 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         else if (m == "0" || m == "false" || m == "non" || m == "no") g_settings.metalfx = 0;
         else if (m == "on" || m == "true") g_settings.metalfx = 1;
         else HLOG("cfg", "%s: metalfx = '%s' invalid (off, native, quality, balanced, performance): ignored", src, v.c_str());
+    } else if (k == "texture_detail") {
+        const std::string m = lower(v);
+        if (m == "game") g_settings.texture_detail = 0;
+        else if (m == "sharp") g_settings.texture_detail = 1;
+        else if (m == "sharpest") g_settings.texture_detail = 2;
+        else HLOG("cfg", "%s: texture_detail = '%s' invalid (game, sharp, sharpest): ignored", src, v.c_str());
+    } else if (k == "upscaler") {
+        const std::string m = lower(v);
+        if (m == "metalfx") g_settings.upscaler = 0;
+        else if (m == "fsr") g_settings.upscaler = 1;
+        else HLOG("cfg", "%s: upscaler = '%s' invalid (metalfx, fsr): ignored", src, v.c_str());
     } else if (k == "fsr_version") {
         const std::string m = lower(v);
         if (m == "auto" || m.empty()) g_settings.fsr_version = 0;
@@ -548,6 +580,8 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         if (lower(trim(v)) == "auto") g_settings.hdr = Settings::HDR_AUTO;
         else if (parse_bool(v, &b)) g_settings.hdr = b ? Settings::HDR_OUI : Settings::HDR_NON;
         else HLOG("cfg", "%s: hdr = '%s' invalid (auto, true or false): ignored", src, v.c_str());
+    } else if (k == "hdr_peak" && lower(trim(v)) == "auto") {
+        g_settings.hdr_peak = 0;
     } else if (k == "hdr_peak" || k == "hdr_paper_white") {
         const bool pic = k == "hdr_peak";
         const long n = atol(v.c_str()), lo = pic ? 400 : 80, hi = pic ? 10000 : 500;
@@ -789,6 +823,8 @@ void load_file(const std::string& path, bool create) {
         if (!vues.count("vsync")) ajout += kCleBalayage;
         if (!vues.count("start_screen")) ajout += kCleDemarrage;
         if (!vues.count("metalfx")) ajout += kCleMetalfx;
+        if (!vues.count("upscaler")) ajout += kCleAgrandisseur;
+        if (!vues.count("texture_detail")) ajout += kCleDetail;
 #endif
         if (!vues.count("staging_arena_mb")) ajout += kClePerf;
         if (!vues.count("show_fps")) ajout += kCleMenu;
@@ -933,6 +969,8 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_FSR_VERSION")) apply("fsr_version", e, "RECOMP_FSR_VERSION");
     if (const char* e = getenv("RECOMP_FSR_SHARPNESS")) apply("fsr_sharpness", e, "RECOMP_FSR_SHARPNESS");
     if (const char* e = getenv("RECOMP_METALFX")) apply("metalfx", e, "RECOMP_METALFX");
+    if (const char* e = getenv("RECOMP_UPSCALER")) apply("upscaler", e, "RECOMP_UPSCALER");
+    if (const char* e = getenv("RECOMP_TEXTURE_DETAIL")) apply("texture_detail", e, "RECOMP_TEXTURE_DETAIL");
     if (const char* e = getenv("RECOMP_GPU")) apply("gpu", e, "RECOMP_GPU");
     if (const char* e = getenv("RECOMP_MOUSE_KEYBOARD")) apply("mouse_keyboard", e, "RECOMP_MOUSE_KEYBOARD");
     if (const char* e = getenv("RECOMP_MOUSE_STEER")) apply("mouse_steer", e, "RECOMP_MOUSE_STEER");
@@ -975,6 +1013,15 @@ void settings_init(int argc, char** argv) {
     }
     // ancien « Comme la console » (50 %, scène 3D noire) : 67 %, l'échelle la plus basse qui s'affiche
     if (!g_settings.native_resolution && !g_echelle_donnee) g_settings.render_scale = 67;
+#ifdef __APPLE__
+    // quality / balanced / performance : l'agrandisseur à une taille fixe. Sous macOS le menu ne montre que l'agrandisseur
+    // et le pourcentage (2026-12-05) : ils sont ramenés ici à « native » avec ce render_scale, qui se change alors en jeu
+    if (g_settings.metalfx >= 2) {
+        static const int pourcents[] = {67, 59, 50};
+        g_settings.render_scale = pourcents[std::min(g_settings.metalfx, 4) - 2];
+        g_settings.metalfx = 1;
+    }
+#endif
     const Settings& s = g_settings;
     char res[16];
     char echelle[24];
@@ -998,7 +1045,7 @@ void settings_init(int argc, char** argv) {
         HLOG("cfg", "AMD FSR requested: %s, version %s, sharpening %d %%", modes[s.fsr],
              s.fsr_version == 3 ? "FSR 3.1" : s.fsr_version == 4 ? "FSR 4" : "automatic", s.fsr_sharpness);
     }
-    if (s.metalfx) HLOG("cfg", "MetalFX requested: %s", kModesMetalfx[s.metalfx]);
+    if (s.metalfx) HLOG("cfg", "upscaling requested: %s, %s", kModesMetalfx[s.metalfx], s.upscaler ? "FSR 3.1" : "MetalFX");
     if (s.gpu != "auto") HLOG("cfg", "graphics card requested: '%s'", s.gpu.c_str());
     if (s.mouse_keyboard) {
         auto nom = [](int8_t b) { return b < 0 ? "none" : kNomsActions[b]; };

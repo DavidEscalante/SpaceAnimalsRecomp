@@ -67,8 +67,10 @@ void plein_ecran(bool oui);                  // present.cpp : bascule, comme Alt
 void quitter();                              // present.cpp : ferme le jeu comme la croix de la fenêtre
 bool souris(float* x, float* y);             // present.cpp : curseur dans la fenêtre du jeu, en pixels ; faux hors d'elle
 double images_par_seconde();                 // present.cpp : cadence mesurée (une valeur par seconde)
+int pic_ecran();                             // present.cpp : luminosité maximale annoncée par l'écran, 0 inconnue
 std::vector<std::string> cartes();           // menu_vk.cpp : cartes graphiques vues par Vulkan
 std::string carte();                         // menu_vk.cpp : celle qui sert
+bool fsr_mac();                              // fsr.cpp : FSR 3.1 disponible sous macOS
 std::string technique();                     // vk_render.cpp : DLSS ou FSR en service (« DLSS 4, modèle K… »), vide sinon
 }  // namespace hote
 
