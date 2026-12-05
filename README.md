@@ -143,6 +143,10 @@ The menu has a flight-HUD look, with the Graphics and Game settings sorted into 
 switches between Mint (the default) and the orange Cockpit colours at once. **Quit the game** asks first: **No**,
 **Restart** (closes the game and starts it again without the start screen, so that waiting changes apply) or **Yes**.
 
+Changing a setting you judge on the picture hides the menu, leaving only that row at the bottom of the screen: render
+resolution, upscaling quality, FSR sharpening, texture detail, frame rate limit, VSync, scanline position, frame pacing
+and button prompts. Left and right keep adjusting it; **Back** (or Enter, or a click on the game) brings the menu back.
+
 On macOS the HUD fonts are optional and are not included here. The menu uses them when they are installed in
 `~/Library/Fonts` or `/Library/Fonts`, and other fonts when they are not: `Orbitron-Bold.ttf` for titles,
 `Saira-SemiBold.ttf` and `Saira-Regular.ttf` for text and values, `UAV-OSD-Sans-Mono.ttf` for the small codes.

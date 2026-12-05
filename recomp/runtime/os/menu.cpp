@@ -138,10 +138,10 @@ const Texte TEXTES[] = {
 #ifdef __APPLE__
     {"echelle_aide",
      "Taille à laquelle la 3D est dessinée, avant d'être agrandie à celle de l'écran. Plus bas : plus rapide, moins net. "
-     "Avec un agrandisseur, la qualité ci-dessus la choisit ; prenez Perso pour la régler vous-même. Vaut à la fermeture "
-     "de ce menu.",
+     "Avec un agrandisseur, la qualité ci-dessus la choisit ; prenez Perso pour la régler vous-même. Vaut dès que vous "
+     "cessez de régler.",
      "Size the 3D is drawn at, before being enlarged to your screen. Lower: faster, softer. With an upscaler, the quality "
-     "above picks it; choose Custom there to set it yourself. Applies when you close this menu."},
+     "above picks it; choose Custom there to set it yourself. Applies when you stop adjusting."},
 #else
     {"echelle_aide",
      "Échelle du rendu 3D. Sous 100 % (expérimental), la 3D est rendue plus petite puis agrandie : plus rapide, moins net. "
@@ -204,9 +204,9 @@ const Texte TEXTES[] = {
     {"qualite", "Qualité d'agrandissement", "Upscaling quality"},
     {"qualite_aide",
      "Choisit la résolution de rendu : Natif 100 %, Qualité 67 %, Équilibré 59 %, Performances 50 %, ou Perso pour la "
-     "régler vous-même. Vaut à la fermeture de ce menu.",
+     "régler vous-même. Vaut dès que vous cessez de régler.",
      "Picks the render resolution: Native 100%, Quality 67%, Balanced 59%, Performance 50%, or Custom to set it yourself. "
-     "Applies when you close this menu."},
+     "Applies when you stop adjusting."},
     {"q_natif", "Natif", "Native"},
     {"q_qual", "Qualité", "Quality"},
     {"q_equi", "Équilibré", "Balanced"},
@@ -742,7 +742,7 @@ void ap_textures(int v) { settings_vivants().texture_detail = v; }
 void ap_vib(int v) { settings_vivants().vibration = v; }
 #ifdef __APPLE__
 // Sans relancer (2026-12-05). La cadence est relue à chaque image ; le rendu 3D est une variable du moteur
-// (live.cpp). Rendu 3D : appliqué à la fermeture du menu (le moteur refait ses images à chaque taille). Écran de
+// (live.cpp). Rendu 3D : appliqué une fois la valeur posée ou à la fermeture (le moteur refait ses images à chaque taille). Écran de
 // démarrage : rien à faire, le jeu n'est pas lancé et relira recomp.ini.
 void ap_hz(int v) { settings_vivants().refresh_rate = v; }
 int g_echelle_a_faire = 0;
@@ -1050,6 +1050,11 @@ bool g_confirme = false;   // une remise par défaut attend son deuxième appui
 bool g_alerte = false;
 int g_alerte_sel = 0;   // 0 Non (choisi d'abord : le choix sûr), 1 Redémarrer, 2 Oui
 constexpr int kAlerteBoutons = 3;
+// Aperçu (demande de David, 2026-12-05) : dès qu'un réglage visible en jeu change, le menu s'efface et il ne reste que
+// la ligne réglée, en bas de l'écran ; Retour ramène le menu
+bool g_apercu = false;
+std::chrono::steady_clock::time_point g_apercu_t;   // dernier changement de valeur
+constexpr double kApercuPose = 0.5;   // sans changement depuis ce temps, la résolution de rendu est appliquée
 bool g_pad_dernier = false;   // la dernière entrée venait d'une manette
 uint32_t g_pad_avant = 0, g_pad_ignore = 0;
 int g_dir = -1;            // direction tenue à la manette (0 haut, 1 bas, 2 gauche, 3 droite), -1 aucune
@@ -1063,6 +1068,7 @@ uint32_t g_dem_avant = 0;
 float g_souris_x = -1, g_souris_y = -1;
 std::atomic<bool> g_tenu{false};   // bouton gauche enfoncé (clic et relache)
 int g_tire = -1, g_tire_vue = -1;  // curseur tiré à la souris : sa ligne et sa page ; -1 aucun
+Zone g_tire_zone{};                // sa piste au moment du clic : la ligne change de place quand l'aperçu s'ouvre
 float g_h = 720;   // hauteur de la fenêtre au dernier dessin
 
 // places des éléments au dernier dessin, pour la souris
@@ -1116,6 +1122,7 @@ void ouvrir() {
     g_essai = false;
     g_echange = -1;
     g_alerte = false;
+    g_apercu = false;
     g_ouvert = true;
 }
 void fermer() {
@@ -1126,6 +1133,7 @@ void fermer() {
     g_essai = false;
     g_confirme = false;
     g_alerte = false;
+    g_apercu = false;
     enregistrer();
     g_relache = true;
     g_ouvert = false;
@@ -1149,6 +1157,22 @@ bool sans_fsr(const Ligne& l) {
 }
 // netteté des textures : sans objet quand la 3D est rendue à la taille de l'écran
 bool sans_agrandissement(const Ligne& l) { return l.v == &Choix::textures && g_c.echelle >= 100; }
+// ceux qu'on juge sur l'image du jeu et qui valent sans relancer
+bool apercu_possible(const Ligne& l) {
+    static int Choix::* const vus[] = {&Choix::qualite, &Choix::echelle, &Choix::nettete, &Choix::textures, &Choix::hz,
+                                       &Choix::vsync,   &Choix::position, &Choix::cadence, &Choix::invites};
+    if (l.relance || !l.applique) return false;
+    for (auto m : vus)
+        if (l.v == m) return true;
+    return false;
+}
+void apercu_fin() {
+    if (!g_apercu) return;
+    g_apercu = false;
+#ifdef __APPLE__
+    appliquer_curseurs();
+#endif
+}
 void changer(const Ligne& l, int v) {
     if (l.point >= 0) {   // courbe croissante : un point reste entre ses voisins
         const int bas = l.point ? g_c.*points_de(l.cote, l.point - 1) : 0;
@@ -1158,6 +1182,7 @@ void changer(const Ligne& l, int v) {
     if (!l.v || g_c.*l.v == v || bloquee(l) || echelle_imposee(l) || sans_methode(l) || sans_fsr(l) || sans_agrandissement(l)) return;
     g_c.*l.v = v;
     if (l.applique) l.applique(v);
+    if (g_ouvert && !g_demarrage && apercu_possible(l)) g_apercu = true, g_apercu_t = std::chrono::steady_clock::now();
     if (l.cle) g_cles.insert(l.cle);
     if (l.v == &Choix::souris) g_cles.insert("mouse_steer");   // les deux clés disent le choix
     if (l.v == &Choix::volume) g_volume_change = true;
@@ -1391,6 +1416,15 @@ void agir(Act a) {
         agir_alerte(a);
         return;
     }
+    if (g_apercu) {   // gauche et droite règlent encore ; le reste ramène le menu (haut, bas et onglets agissent ensuite)
+        if (a == A_GAUCHE || a == A_DROITE) {
+            const std::vector<int> lv = lignes_de(g_vue);
+            if (g_sel[g_vue] < (int)lv.size()) pas_de_valeur(g_lignes[lv[g_sel[g_vue]]], a == A_GAUCHE ? -1 : 1);
+            return;
+        }
+        apercu_fin();
+        if (a == A_RETOUR || a == A_VALIDER) return;
+    }
     const int n = nb_lignes(g_vue);
     int& sel = g_sel[g_vue];
     if (a != A_VALIDER) g_confirme = false;
@@ -1493,16 +1527,13 @@ const Zone* zone_sous(float x, float y, int genre_min) {
 }
 // le curseur de la ligne i prend la valeur sous x ; au-delà d'un bout, ce bout
 void curseur_vers(int i, float x) {
-    for (const Zone& z : g_zones) {
-        if (z.genre != Z_CURSEUR || z.i != i) continue;
-        const std::vector<int> lv = lignes_de(g_vue);
-        if (i >= (int)lv.size()) return;
-        const Ligne& l = g_lignes[lv[i]];
-        const float jeu = 8 * ui::unite(g_h, settings().menu_size);   // la zone déborde la piste de 8 points de chaque côté
-        const float k = std::clamp((x - z.a.x - jeu) / std::max(1.0f, z.b.x - z.a.x - 2 * jeu), 0.0f, 1.0f);
-        changer(l, std::clamp((int)std::lround(k * (l.hi - l.lo) / l.pas) * l.pas + l.lo, l.lo, l.hi));
-        return;
-    }
+    const std::vector<int> lv = lignes_de(g_vue);
+    if (i >= (int)lv.size()) return;
+    const Ligne& l = g_lignes[lv[i]];
+    const Zone& z = g_tire_zone;
+    const float jeu = 8 * ui::unite(g_h, settings().menu_size);   // la zone déborde la piste de 8 points de chaque côté
+    const float k = std::clamp((x - z.a.x - jeu) / std::max(1.0f, z.b.x - z.a.x - 2 * jeu), 0.0f, 1.0f);
+    changer(l, std::clamp((int)std::lround(k * (l.hi - l.lo) / l.pas) * l.pas + l.lo, l.lo, l.hi));
 }
 void clic_menu(int bouton) {
     g_pad_dernier = false;
@@ -1525,7 +1556,10 @@ void clic_menu(int bouton) {
         if (z && z->genre == Z_ALERTE) g_alerte_sel = z->i, alerte_valider();
         return;
     }
-    if (!z) return;
+    if (!z) {
+        apercu_fin();   // un clic sur le jeu ramène le menu
+        return;
+    }
     if (z->genre == Z_ONGLET) {
         aller_onglet(z->i);
         return;
@@ -1577,6 +1611,7 @@ void clic_menu(int bouton) {
     case Z_DROITE: agir(A_DROITE); break;
     case Z_CURSEUR:   // la valeur sous le clic, puis elle suit la souris tant que le bouton est tenu
         g_tire = z->i, g_tire_vue = g_vue;
+        g_tire_zone = *z;
         curseur_vers(z->i, x);
         break;
     default: {   // la ligne elle-même : une page s'ouvre, une action se fait ; page du clavier, elle est seulement choisie
@@ -1894,6 +1929,8 @@ void dessiner_menu(ui::Ctx& c) {
     const float s = c.s, w = c.w, h = c.h;
     g_zones.clear();
     const int v0 = c.d->VtxBuffer.Size;   // fenêtre de sortie : tout le menu passe au rouge à partir d'ici
+    // aperçu : ni voile ni panneau (ce qui est dessiné jusqu'à la ligne réglée est découpé à rien)
+    if (g_apercu) c.d->PushClipRect(ImVec2(0, 0), ImVec2(0, 0));
     c.d->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), kVoile);
     const float marge = std::max(12 * s, h * 0.03f), bord = 26 * s;
     const float pw = std::min(w - 2 * marge, 1060 * s);
@@ -2054,6 +2091,26 @@ void dessiner_menu(ui::Ctx& c) {
             pastille(xg - 14 * s);
         }
     };
+    if (g_apercu) {   // la ligne réglée seule, centrée en bas de l'écran, et comment revenir
+        c.d->PopClipRect();
+        g_zones.clear();
+        const std::vector<int> lv = lignes_de(g_vue);
+        sel = std::clamp(sel, 0, std::max(0, (int)lv.size() - 1));
+        g_reglage_position = g_vue == V_GRAPHISMES && g_lignes[lv[sel]].v == &Choix::position;
+        const Vu vu = voir(g_vue, sel);
+        // plus large si le nom toucherait la pastille d'un curseur (« Résolution de rendu » et « DIRECT »)
+        const float puce_x = 240 * s - taille_de(c.f.code, 10 * s, T("puce_vif")).x - 12 * s;
+        const float manque = vu.genre == G_CURSEUR ? std::max(0.0f, bord + taille_de(c.f.texte, px, vu.nom.c_str()).x + 12 * s - puce_x) : 0;
+        const float lg = std::min(733 * s + manque, w - 2 * marge);
+        const float xa = std::floor((w - lg) * 0.5f), ya = std::floor(h - 53 * s - h_ligne);
+        ligne(vu, sel, xa, xa + lg, ya, true);
+        const Invite v[] = {{kGaucheDroite, T("i_changer")}, {kRetour, T("i_retour"), T("t_echap")}};
+        const float ipx = 12 * s, iw = invites(c, ImVec2(0, 0), v, 2, ipx, false), ih = ipx + 10 * s;
+        const ImVec2 pa(std::floor((w - iw) * 0.5f), ya + h_ligne + 8 * s);
+        c.d->AddRectFilled(pa - ImVec2(10 * s, 4 * s), pa + ImVec2(iw + 10 * s, ih + 4 * s), kFond, 3 * s);
+        invites(c, pa, v, 2, ipx, true);
+        return;
+    }
     if (g_vue == V_CONTROLES) {   // la liste des sections à gauche, la page de la section à droite
         const float lg_liste = std::min(168 * s, pw * 0.18f), h_sec = 52 * s;
         const float x1 = a.x + lg_liste, y1 = y + visibles * h_ligne;
@@ -2549,6 +2606,7 @@ bool a_dessiner() {
         } else if (e.type == Ev::CLIC) {
             clic_menu(e.n);
         } else if (e.type == Ev::MOLETTE && !g_attente && !g_essai) {   // la molette fait défiler les lignes
+            apercu_fin();
             const int n = nb_lignes(g_vue);
             if (g_vue == V_CONTROLES && !g_dans) g_section = std::clamp(g_section - e.n, 0, SEC_NB - 1);
             else if (n) g_sel[g_vue] = std::clamp(g_sel[g_vue] - e.n, 0, n - 1);
@@ -2568,6 +2626,11 @@ bool a_dessiner() {
         if (!g_ouvert || g_vue != g_tire_vue || !g_tenu) g_tire = -1;
         else if (hote::souris(&x, &y)) curseur_vers(g_tire, x);
     }
+#ifdef __APPLE__   // aperçu : le moteur refait ses images à chaque taille, donc seulement quand la valeur ne bouge plus
+    if (g_apercu && g_echelle_a_faire && !g_tenu &&
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - g_apercu_t).count() > kApercuPose)
+        appliquer_curseurs();
+#endif
     return g_ouvert || settings().show_fps || rappel_visible();
 }
 
