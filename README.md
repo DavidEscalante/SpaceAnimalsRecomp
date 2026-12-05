@@ -92,6 +92,16 @@ mkdir -p recomp/build/full
 recomp/launcher/mac/moltenvk/build_moltenvk.sh
 ```
 
+Optionally, build AMD's FSR 3.1 upscaler as well (MetalFX needs no extra step). AMD ships it only for Windows, so the
+script downloads AMD's FidelityFX SDK 1.1.4 from its GitHub release (471 MB, MIT licence, checksum verified) and
+compiles the upscaler for macOS. The SDK and the built files stay in `~/.cache/starfox-fsr` and the library goes in
+`recomp/build/full/fsr/`. It can also be run later; F1 offers FSR from the next start of the game.
+
+```bash
+brew install spirv-cross
+recomp/launcher/mac/fsr/build_fsr.sh
+```
+
 Then build the game from your copy (the code recompilation takes about 25 minutes on the i9-10900KF) and make the app,
 which goes in `~/Applications`:
 
@@ -233,8 +243,7 @@ defaults:
 
 - No launcher window and no automatic updates.
 - No DLSS: it needs an NVIDIA card. F1 > Graphics > Resolution scaling method offers None (off by default), Apple's MetalFX (needs the
-  patched MoltenVK) and, when `libffx_fsr3_mac.dylib`, a macOS build of the FidelityFX SDK 1.1.4, sits in
-  `recomp/build/full/fsr/` (the library and its build are not included), AMD's FSR 3.1. With an upscaler, a quality row (Native, Quality 67%, Balanced 59%,
+  patched MoltenVK) and AMD's FSR 3.1, once built with `recomp/launcher/mac/fsr/build_fsr.sh` (see Build). With an upscaler, a quality row (Native, Quality 67%, Balanced 59%,
   Performance 50%, Custom) picks the render resolution; with Custom, or with None, "Render resolution" takes any value
   from 50% to 100%. Below 100%, "Texture detail" can sharpen textures (they may shimmer). Changing the
   upscaler needs a restart. The FPS counter says what the upscaler is doing. Checked on one AMD card with

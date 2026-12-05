@@ -1,0 +1,32 @@
+--- a/sdk/include/FidelityFX/host/ffx_types.h
++++ b/sdk/include/FidelityFX/host/ffx_types.h
+@@ -77,7 +77,7 @@
+ #define FFX_API __declspec(dllexport)
+ #endif // #if defined (FFX_GCC)
+ 
+-#define FFX_SDK_DEFAULT_CONTEXT_SIZE (1024 * 128)
++#define FFX_SDK_DEFAULT_CONTEXT_SIZE (1024 * 256)   // macOS: wchar_t is 4 bytes, names take twice the room
+ 
+ /// Maximum supported number of simultaneously bound SRVs.
+ ///
+--- a/sdk/src/backends/vk/ffx_vk.cpp
++++ b/sdk/src/backends/vk/ffx_vk.cpp
+@@ -1485,6 +1485,8 @@
+         backendContext->vkFunctionTable.vkDestroyShaderModule = (PFN_vkDestroyShaderModule)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkDestroyShaderModule");
+         backendContext->vkFunctionTable.vkGetBufferMemoryRequirements = (PFN_vkGetBufferMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements");
+         backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR = (PFN_vkGetBufferMemoryRequirements2KHR)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements2KHR");
++        if (!backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR)   // macOS: the Vulkan 1.1 name when the extension is not enabled
++            backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR = (PFN_vkGetBufferMemoryRequirements2KHR)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements2");
+         backendContext->vkFunctionTable.vkGetImageMemoryRequirements = (PFN_vkGetImageMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetImageMemoryRequirements");
+         backendContext->vkFunctionTable.vkAllocateDescriptorSets = (PFN_vkAllocateDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkAllocateDescriptorSets");
+         backendContext->vkFunctionTable.vkFreeDescriptorSets = (PFN_vkFreeDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkFreeDescriptorSets");
+--- a/ffx-api/src/backends.cpp
++++ b/ffx-api/src/backends.cpp
+@@ -54,6 +54,7 @@
+             break;
+         }
+ #elif FFX_BACKEND_VK
++        case 0x1000003u:   // macOS: the same request with FidelityFX 2.x headers
+         case FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK:
+         {
+             // check for double backend just to make sure.

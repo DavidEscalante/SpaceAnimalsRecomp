@@ -83,7 +83,7 @@ struct Etat {
 Etat g;
 
 #ifdef __APPLE__
-// TEST (2026-12-05) : FSR 3.1 construit pour macOS (libffx_fsr3_mac.dylib, SDK FidelityFX 1.1.4), cherché dans
+// FSR 3.1 construit pour macOS (libffx_fsr3_mac.dylib : recomp/launcher/mac/fsr/build_fsr.sh), cherché dans
 // RECOMP_FSR_DIR, à côté de l'exécutable et dans son sous-dossier fsr.
 std::string utf8(const std::wstring& w) {
     std::string s;
