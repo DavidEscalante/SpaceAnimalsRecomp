@@ -885,21 +885,22 @@ static void ecran_de_demarrage(char** argv) {
     std::thread image([] {
         gfx_open_window(1280, 720);
         const auto t0 = std::chrono::steady_clock::now();
-        uint64_t n = 0, avant = 0;
+        uint64_t n = 0;
         bool ouvert = false;
         while (!menu::demarrage_reponse()) {
+            uint64_t flip = 0;
             if (gfx_window_handle()) {
                 if (!ouvert) menu::demarrage_ouvrir(), ouvert = true;
                 host_poll_input();
-                uint64_t flip = 0;
                 if (scanline::active())   // la ligne de déchirure se règle aussi sur cet écran
-                    avant = flip = scanline::next_flip_ns(
-                        std::max(scanline::now_ns(), avant + scanline::period_ns() / 2), settings().scanline_position);
+                    flip = scanline::now_ns();   // non nul : present() choisit l'instant et l'attend
                 vkr::present(0, n++, nullptr, flip);
             }
             // ni fenêtre ni Vulkan : pas d'écran, le jeu (qui dira lui-même ce qui manque)
             if (!vkr::available() && std::chrono::steady_clock::now() - t0 > std::chrono::seconds(10)) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            // En balayage, present() donne déjà la cadence : 8 ms d'attente en plus rendaient chaque image en retard,
+            // montrée tout de suite, et le réglage de la position restait sans effet (2026-12-05).
+            std::this_thread::sleep_for(std::chrono::milliseconds(flip ? 1 : 8));
         }
         fini = true;
     });
