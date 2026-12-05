@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <set>
 #include <string>
@@ -381,11 +382,24 @@ const Texte TEXTES[] = {
     {"taille_1", "Petit", "Small"},
     {"taille_2", "Moyen", "Medium"},
     {"taille_3", "Grand", "Large"},
+    {"couleurs", "Couleurs du menu", "Menu colours"},
+    {"couleurs_0", "Cockpit", "Cockpit"},
+    {"couleurs_1", "Menthe", "Mint"},
+    {"couleurs_aide", "Cockpit : orange sur graphite. Menthe : vert d'eau sur bleu nuit.",
+     "Cockpit: orange on graphite. Mint: sea green on midnight blue."},
     {"taille_aide", "Taille de ce menu et du compteur d'images. Grand : pour un téléviseur, de loin.",
      "Size of this menu and of the FPS counter. Large: for a TV, from a distance."},
     {"quitter", "Quitter le jeu", "Quit the game"},
     {"quitter_aide", "Ferme le jeu. Ce que le jeu n'a pas sauvegardé est perdu.", "Closes the game. What the game has not saved is lost."},
     {"confirmer", "Confirmer ?", "Confirm?"},
+    {"q_titre", "Quitter le jeu ?", "Quit the game?"},
+    {"q_non", "Non", "No"},
+    {"q_relancer", "Redémarrer", "Restart"},
+    {"q_oui", "Oui", "Yes"},
+    {"q_non_aide", "Revenir au menu.", "Back to the menu."},
+    {"q_relancer_aide", "Ferme le jeu et le relance aussitôt : les changements en attente s'appliquent.",
+     "Closes the game and starts it again: changes waiting for a restart apply."},
+    {"q_oui_aide", "Ferme le jeu. Ce que le jeu n'a pas sauvegardé est perdu.", "Closes the game. What the game has not saved is lost."},
     {"ouvrir", "Changer", "Change"},
     // communs
     {"dem_titre", "STAR FOX RECOMP", "STAR FOX RECOMP"},
@@ -406,6 +420,21 @@ const Texte TEXTES[] = {
     {"demande", "demande un redémarrage", "needs restart"},
     {"demande_visee", "visée du jeu : redémarrage", "Game's aiming needs restart"},
     {"relance_note", "S'applique au prochain lancement du jeu.", "Applies the next time the game starts."},
+    // allure HUD : groupes des listes, pastilles, compteur
+    {"g_affichage", "AFFICHAGE", "DISPLAY"},
+    {"g_mouvement", "FLUIDITÉ", "MOTION"},
+    {"g_image", "IMAGE", "IMAGE"},
+    {"g_systeme", "SYSTÈME", "SYSTEM"},
+    {"g_son", "SON", "AUDIO"},
+    {"g_interface", "INTERFACE", "INTERFACE"},
+    {"g_lancement", "LANCEMENT", "LAUNCH"},
+    {"g_session", "SESSION", "SESSION"},
+    {"puce_vif", "DIRECT", "LIVE"},
+    {"puce_relance", "REDÉMARRER", "RESTART"},
+    {"puce_demande", "AU LANCEMENT", "ON LAUNCH"},
+    {"vif_note", "S'applique tout de suite.", "Applies at once."},
+    {"attente_1", "1 CHANGEMENT · REDÉMARRER POUR APPLIQUER", "1 CHANGE · RESTART TO APPLY"},
+    {"attente_n", " CHANGEMENTS · REDÉMARRER POUR APPLIQUER", " CHANGES · RESTART TO APPLY"},
     {"tourne", "Le jeu continue pendant que ce menu est ouvert.", "The game keeps running while this menu is open."},
     {"i_choisir", "Choisir", "Select"},
     {"i_changer", "Changer", "Change"},
@@ -508,6 +537,7 @@ struct Choix {
     int fps = 0;           // compteur d'images
     int invites = 1;       // prompt_icons : 0 icônes de la Switch, 1 celles de ma manette
     int taille = 1;        // 0 petit, 1 moyen, 2 grand
+    int couleurs = 1;      // menu_colors : 0 cockpit, 1 menthe (par défaut)
     int cadence = 1;       // cadence régulière (frame_pacing)
     int demarrage = 0;     // écran de démarrage (start_screen)
     int vsync = 0;         // scanline_sync (macOS)
@@ -574,6 +604,7 @@ Choix choix_de(const Settings& s) {
     c.fps = s.show_fps;
     c.invites = s.prompt_icons;
     c.taille = std::clamp(s.menu_size, 1, 3) - 1;
+    c.couleurs = s.menu_colors == 1 ? 1 : 0;
     c.cadence = s.frame_pacing;
     c.brouillard = s.volumetric_fog;
     c.souris = s.mouse_keyboard ? 2 : s.mouse_steer ? 1 : 0;
@@ -614,6 +645,7 @@ void vers(const Choix& c, Settings& s) {
     s.show_fps = c.fps != 0;
     s.prompt_icons = c.invites != 0;
     s.menu_size = c.taille + 1;
+    s.menu_colors = c.couleurs;
     s.frame_pacing = c.cadence != 0;
     s.volumetric_fog = c.brouillard != 0;
     s.volume = c.volume;
@@ -698,6 +730,7 @@ std::string tx_nits(int v) {
     const int p = hote::pic_ecran();   // « auto » : la valeur qui servira
     return std::string(T("hdr_pic_auto")) + " · " + std::to_string(p ? std::clamp(p, 400, 10000) : 400) + " nits";
 }
+std::string tx_couleurs(int v) { return T(v ? "couleurs_1" : "couleurs_0"); }
 std::string tx_taille(int v) { return T(v == 0 ? "taille_1" : v == 2 ? "taille_3" : "taille_2"); }
 std::string tx_cote(int v) { return T(v ? "cote_d" : "cote_g"); }
 std::string tx_courbe(int v) { return T(("courbe_" + std::to_string(v)).c_str()); }
@@ -733,6 +766,7 @@ void appliquer_curseurs() {
 void ap_volume(int v) { audio_out::set_volume(v); }
 void ap_fps(int v) { settings_vivants().show_fps = v != 0; }
 void ap_taille(int v) { settings_vivants().menu_size = v + 1; }
+void ap_couleurs(int v) { settings_vivants().menu_colors = v; }
 void ap_invites(int v) { settings_vivants().prompt_icons = v != 0; }   // textures renvoyées à leur prochain usage
 void ap_cadence(int v) { settings_vivants().frame_pacing = v != 0; }   // lu à chaque image (nvn_gpu.cpp)
 void ap_vsync(int v) { settings_vivants().scanline_sync = v != 0; }     // lus à chaque image (nvn_gpu.cpp)
@@ -802,6 +836,13 @@ void lignes_init() {
     };
     choix(V_GRAPHISMES, "aff", &Choix::plein_ecran, 1, tx_aff, false, "window_mode", ap_aff);
     choix(V_GRAPHISMES, "res", &Choix::resolution, 4, tx_res, true, "resolution");
+    // allure HUD : groupe Affichage (affichage, résolution, HDR), puis Fluidité, Image, Système
+#ifdef __APPLE__
+    choix(V_GRAPHISMES, "hdr", &Choix::hdr, 2, tx_hdr, true, "hdr");
+    // montrée sauf avec HDR = non ; une valeur plus haute écrite dans recomp.ini reste atteignable
+    g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "hdr_pic", &Choix::hdr_pic, kPicAuto, std::max(2000, g_c.hdr_pic), 50, tx_nits, true,
+                        "hdr_peak"});
+#endif
     {   // limite d'images par seconde
 #ifdef __APPLE__
         const int haut = std::max(120, g_c.hz);   // essai à 144 (2026-12-04) : le jeu reste à 120 images par seconde
@@ -821,12 +862,6 @@ void lignes_init() {
                         ap_position});
 #endif
     choix(V_GRAPHISMES, "cadence", &Choix::cadence, 1, tx_oui_non, false, "frame_pacing", ap_cadence);
-#ifdef __APPLE__
-    choix(V_GRAPHISMES, "hdr", &Choix::hdr, 2, tx_hdr, true, "hdr");
-    // montrée sauf avec HDR = non ; une valeur plus haute écrite dans recomp.ini reste atteignable
-    g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "hdr_pic", &Choix::hdr_pic, kPicAuto, std::max(2000, g_c.hdr_pic), 50, tx_nits, true,
-                        "hdr_peak"});
-#endif
 #ifdef __APPLE__   // ni DLSS (NVIDIA) ni FSR (bibliothèques de Windows) : qui agrandit, puis la taille du rendu 3D
     choix(V_GRAPHISMES, "agrandisseur", &Choix::agrandisseur, hote::fsr_mac() ? 2 : 1, tx_agrandisseur, true, "metalfx");
     choix(V_GRAPHISMES, "qualite", &Choix::qualite, 4, tx_qualite, false, "render_scale", ap_qualite);
@@ -914,11 +949,12 @@ void lignes_init() {
     curseur(V_JEU, "volume", &Choix::volume, 5, tx_volume, nullptr, ap_volume);
     choix(V_JEU, "langue", &Choix::langue, kNbLanguages, tx_langue, true, "language");
     choix(V_JEU, "invites", &Choix::invites, 1, tx_invites, false, "prompt_icons", ap_invites);
+    choix(V_JEU, "taille", &Choix::taille, 2, tx_taille, false, "menu_size", ap_taille);
+    choix(V_JEU, "couleurs", &Choix::couleurs, 1, tx_couleurs, false, "menu_colors", ap_couleurs);
     choix(V_JEU, "fps", &Choix::fps, 1, tx_oui_non, false, "show_fps", ap_fps);
 #ifdef __APPLE__
     choix(V_JEU, "demarrage", &Choix::demarrage, 1, tx_oui_non, false, "start_screen", ap_demarrage);
 #endif
-    choix(V_JEU, "taille", &Choix::taille, 2, tx_taille, false, "menu_size", ap_taille);
     Ligne quitter{V_JEU, G_ACTION, "quitter"};
     quitter.action = AC_QUITTER;
     g_lignes.push_back(quitter);
@@ -936,6 +972,45 @@ std::vector<int> lignes_de(int vue) {
             (!g_lignes[i].sur_mesure || (g_c.stick_vu ? g_c.courbe_d : g_c.courbe_g) == stick::R_MESURE))
             v.push_back(i);
     return v;
+}
+// Allure HUD : le groupe d'une ligne de Graphismes ou de Jeu (clé de texte), d'après son nom ; nullptr ailleurs
+const char* groupe_de(const Ligne& l) {
+    if (l.vue != V_GRAPHISMES && l.vue != V_JEU) return nullptr;
+    static const char* const t[][2] = {
+        {"aff", "g_affichage"}, {"res", "g_affichage"}, {"hdr", "g_affichage"}, {"hdr_pic", "g_affichage"},
+        {"hz", "g_mouvement"}, {"vsync", "g_mouvement"}, {"position", "g_mouvement"}, {"cadence", "g_mouvement"},
+        {"carte", "g_systeme"},
+        {"volume", "g_son"}, {"langue", "g_interface"}, {"invites", "g_interface"}, {"taille", "g_interface"}, {"couleurs", "g_interface"},
+        {"fps", "g_interface"}, {"demarrage", "g_lancement"}, {"quitter", "g_session"},
+    };
+    for (const auto& e : t)
+        if (!strcmp(l.nom, e[0])) return e[1];
+    return l.vue == V_GRAPHISMES ? "g_image" : "g_interface";   // agrandisseur, qualité, rendu, netteté, textures, DLSS, FSR
+}
+// Réglages changés qui attendent le prochain lancement (le compteur du bas)
+int nb_en_attente() {
+    if (g_demarrage) return 0;
+    int n = 0;
+    for (const Ligne& l : g_lignes) {
+        if (!l.v || !l.relance) continue;
+        if (l.v == &Choix::souris) n += (g_c.souris == 2) != (g_depart.souris == 2);
+        else n += g_c.*l.v != g_depart.*l.v;
+    }
+    return n;
+}
+// Capitales, latin-1 compris (é → É), pour les noms de groupe et de ligne en HUD
+std::string maj(const std::string& t) {
+    std::string r = t;
+    for (size_t i = 0; i < r.size(); i++) {
+        const unsigned char ch = (unsigned char)r[i];
+        if (ch >= 'a' && ch <= 'z') r[i] = (char)(ch - 32);
+        else if (ch == 0xC3 && i + 1 < r.size()) {
+            const unsigned char n = (unsigned char)r[i + 1];
+            if (n >= 0xA0 && n <= 0xBE && n != 0xB7) r[i + 1] = (char)(n - 0x20);
+            i++;
+        }
+    }
+    return r;
 }
 // Touches du clavier montrées : SL et SR de chaque Joy-Con (les dernières actions) seulement en mode souris, comme la
 // page Contrôles du launcher (la manette Pro, sinon, n'en a pas)
@@ -970,7 +1045,11 @@ std::atomic<bool> g_essai{false};   // essai de la manette (page « disposition 
 std::chrono::steady_clock::time_point g_essai_t;   // depuis quand Retour est tenu pendant l'essai
 float g_essai_part = 0;   // part de la seconde de maintien qui en sort
 int g_echange = -1, g_echange_pour = -1;   // dernier échange de touches : action déplacée, ligne qui l'a pris
-bool g_confirme = false;   // « Quitter le jeu » attend son deuxième appui
+bool g_confirme = false;   // une remise par défaut attend son deuxième appui
+// « Quitter le jeu » : une fenêtre Non / Redémarrer / Oui par-dessus le menu, qui passe tout entier au rouge
+bool g_alerte = false;
+int g_alerte_sel = 0;   // 0 Non (choisi d'abord : le choix sûr), 1 Redémarrer, 2 Oui
+constexpr int kAlerteBoutons = 3;
 bool g_pad_dernier = false;   // la dernière entrée venait d'une manette
 uint32_t g_pad_avant = 0, g_pad_ignore = 0;
 int g_dir = -1;            // direction tenue à la manette (0 haut, 1 bas, 2 gauche, 3 droite), -1 aucune
@@ -1036,6 +1115,7 @@ void ouvrir() {
     g_dir = -1;
     g_essai = false;
     g_echange = -1;
+    g_alerte = false;
     g_ouvert = true;
 }
 void fermer() {
@@ -1045,6 +1125,7 @@ void fermer() {
     g_attente = 0;
     g_essai = false;
     g_confirme = false;
+    g_alerte = false;
     enregistrer();
     g_relache = true;
     g_ouvert = false;
@@ -1285,7 +1366,31 @@ void agir_controles(Act a) {
     }
 }
 
+void alerte_valider() {
+    const int choix = g_alerte_sel;
+    g_alerte = false;
+    if (choix == 0) return;
+    enregistrer();
+    if (choix == 1) {
+        logf("menu", "restart asked from the in-game menu");
+        hote::relancer();
+    } else {
+        logf("menu", "quit asked from the in-game menu");
+        hote::quitter();
+    }
+}
+void agir_alerte(Act a) {
+    if (a == A_GAUCHE || a == A_HAUT) g_alerte_sel = (g_alerte_sel + kAlerteBoutons - 1) % kAlerteBoutons;
+    else if (a == A_DROITE || a == A_BAS) g_alerte_sel = (g_alerte_sel + 1) % kAlerteBoutons;
+    else if (a == A_VALIDER) alerte_valider();
+    else if (a == A_RETOUR) g_alerte = false;
+}
+
 void agir(Act a) {
+    if (g_alerte) {
+        agir_alerte(a);
+        return;
+    }
     const int n = nb_lignes(g_vue);
     int& sel = g_sel[g_vue];
     if (a != A_VALIDER) g_confirme = false;
@@ -1327,13 +1432,7 @@ void agir(Act a) {
         if (a == A_VALIDER || a == A_DROITE) g_vue = l.ouvre;
     } else if (l.genre == G_ACTION) {
         if (a != A_VALIDER) return;
-        if (!g_confirme) {
-            g_confirme = true;
-        } else if (l.action == AC_QUITTER) {
-            enregistrer();
-            logf("menu", "quit asked from the in-game menu");
-            hote::quitter();
-        }
+        if (l.action == AC_QUITTER) g_alerte = true, g_alerte_sel = 0, g_confirme = false;
     } else {
         pas_de_valeur(l, a == A_GAUCHE ? -1 : 1);
     }
@@ -1422,6 +1521,10 @@ void clic_menu(int bouton) {
     float x, y;
     if (!hote::souris(&x, &y)) return;
     const Zone* z = zone_sous(x, y, Z_LIGNE);
+    if (g_alerte) {   // la fenêtre de sortie : seuls ses boutons répondent
+        if (z && z->genre == Z_ALERTE) g_alerte_sel = z->i, alerte_valider();
+        return;
+    }
     if (!z) return;
     if (z->genre == Z_ONGLET) {
         aller_onglet(z->i);
@@ -1595,6 +1698,10 @@ struct Vu {   // une ligne telle qu'elle se montre
     bool alerte = false;    // valeur en ambre (« Confirmer ? »)
     bool eteinte = false;   // montrée, mais pas réglable pour le moment
     bool large = false;     // curseur à la valeur longue (rendu 3D : pourcentage et taille)
+    bool vif = false;       // allure HUD : vaut tout de suite (pastille DIRECT)
+    bool danger = false;    // allure HUD : quitter le jeu
+    int options = 0, rang = 0;   // allure HUD : choix à peu d'options, sa position (les pastilles)
+    const char* groupe = nullptr;
 };
 Vu voir(int vue, int i) {
     Vu v;
@@ -1631,7 +1738,11 @@ Vu voir(int vue, int i) {
         if (l.relance && !v.relance)
             v.demande = l.v == &Choix::souris && g_depart.souris != 2 ? "demande_visee" : "demande";
         if (g_demarrage) v.relance = false, v.demande = nullptr;   // tout vaut au lancement du jeu
+        v.vif = !l.relance && l.applique != nullptr && !g_demarrage;
+        if (l.genre == G_CHOIX && l.hi - l.lo >= 1 && l.hi - l.lo <= 5) v.options = l.hi - l.lo + 1, v.rang = val - l.lo;
     }
+    v.groupe = groupe_de(l);
+    v.danger = l.action == AC_QUITTER;
     if (bloquee(l)) {   // réponse d'origine : zone morte de la manette Xbox (24 % à gauche, 27 % à droite), pas de limite
         v.eteinte = true;
         v.genre = G_CHOIX;
@@ -1782,6 +1893,7 @@ void dessiner_menu(ui::Ctx& c) {
     using namespace ui;
     const float s = c.s, w = c.w, h = c.h;
     g_zones.clear();
+    const int v0 = c.d->VtxBuffer.Size;   // fenêtre de sortie : tout le menu passe au rouge à partir d'ici
     c.d->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), kVoile);
     const float marge = std::max(12 * s, h * 0.03f), bord = 26 * s;
     const float pw = std::min(w - 2 * marge, 1060 * s);
@@ -1796,14 +1908,18 @@ void dessiner_menu(ui::Ctx& c) {
     const float ph = h_entete + h_onglets + visibles * h_ligne + h_aide + h_invites;
     const ImVec2 a(std::floor((w - pw) * 0.5f), std::floor(std::max(marge * 0.5f, (h - ph) * 0.5f))), b(a.x + pw, a.y + ph);
     const float trait = std::max(1.0f, s);
-    ombre(c, a, b, 26 * s, 0.9f);
-    c.d->AddRectFilled(a, b, kFond, 5 * s);
-    c.d->AddRect(a, b, kTrait, 5 * s, 0, trait);
+    // allure HUD : coins coupés en haut à gauche et en bas à droite (ni ombre ni équerres, demande de David 2026-12-05)
+    const float coupe = 18 * s;
+    rect_coupe(c.d, a, b, coupe, 0b0101, kFond);
+    rect_coupe(c.d, a, b, coupe, 0b0101, kTrait, false, trait);
 
     // ---- en-tête
     float y = a.y;
-    texte_milieu(c, c.f.titre, 30 * s, a.x + bord, y + h_entete * 0.5f, kVert, T("titre"));
-    texte_milieu_droite(c, c.f.texte, 13 * s, b.x - bord, y + h_entete * 0.5f, kGris, T("jeu_nom"));
+    {
+        const float tx = a.x + bord + texte_milieu(c, c.f.code, 10.5f * s, a.x + bord, y + h_entete * 0.5f, kVert, "[ F1 ]") + 12 * s;
+        texte_milieu(c, c.f.titre, 28 * s, tx, y + h_entete * 0.5f, kBlanc, T("titre"));
+    }
+    texte_milieu_droite(c, c.f.code, 10.5f * s, b.x - bord, y + h_entete * 0.5f, kEteint, T("jeu_nom"));
     y += h_entete;
     c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
 
@@ -1815,18 +1931,18 @@ void dessiner_menu(ui::Ctx& c) {
         const char* nom = T(noms_onglets[i]);
         char numero[4];
         snprintf(numero, sizeof numero, "%02d", i + 1);
-        const float tw = taille_de(c.f.titre, 17 * s, nom).x, nw = taille_de(c.f.texte, 11 * s, numero).x;
-        const ImVec2 oa(x, y + 6 * s), ob(x + 12 * s + nw + 8 * s + tw + 12 * s, y + h_onglets - 6 * s);
+        const float tw = taille_de(c.f.titre, 17 * s, nom).x, nw = taille_de(c.f.code, 10 * s, numero).x;
+        const ImVec2 oa(x, y + 6 * s), ob(x + 12 * s + nw + 8 * s + tw + 16 * s, y + h_onglets - 6 * s);
         const bool ici = i == onglet;
-        if (ici) c.d->AddRectFilled(oa, ob, kVert, 2 * s);
-        else c.d->AddRect(oa, ob, alpha(kVertFonce, 0.45f), 2 * s, 0, trait);
-        texte_milieu(c, c.f.texte, 11 * s, x + 12 * s, y + h_onglets * 0.5f, ici ? kEncre : kEteint, numero);
+        if (ici) rect_coupe(c.d, oa, ob, 8 * s, 0b0010, kVert);
+        else rect_coupe(c.d, oa, ob, 8 * s, 0b0010, kRelief), rect_coupe(c.d, oa, ob, 8 * s, 0b0010, kContour, false, trait);
+        texte_milieu(c, c.f.code, 10 * s, x + 12 * s, y + h_onglets * 0.5f, ici ? kEncre : kEteint, numero);
         texte_milieu(c, c.f.titre, 17 * s, x + 12 * s + nw + 8 * s, y + h_onglets * 0.5f, ici ? kEncre : kGris, nom);
         g_zones.push_back({oa, ob, Z_ONGLET, i});
         x = ob.x + 8 * s;
     }
     if (g_vue >= V_NB_ONGLETS)
-        texte_milieu_droite(c, c.f.titre, 15 * s, b.x - bord, y + h_onglets * 0.5f, kVertPale, T(g_vue == V_COURBE ? "p_courbe" : "p_clavier"));
+        texte_milieu_droite(c, c.f.titre, 15 * s, b.x - bord, y + h_onglets * 0.5f, kTexte, T(g_vue == V_COURBE ? "p_courbe" : "p_clavier"));
     y += h_onglets;
     c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
 
@@ -1836,18 +1952,47 @@ void dessiner_menu(ui::Ctx& c) {
     Vu choisie;
     const float px = 18 * s;
     // une ligne entre xa et xb
+    // une pastille (DIRECT, REDÉMARRER, AU LANCEMENT) finissant en x ; rend sa largeur
+    auto puce = [&](float xd, float ym, const char* t, int genre, bool sur_dalle) {   // genre : 0 vif, 1 relance, 2 demande
+        const float cpx = 10 * s, tw = taille_de(c.f.code, cpx, t).x, hh = 16 * s;
+        const ImVec2 pa(xd - tw - 12 * s, ym - hh * 0.5f), pb(xd, ym + hh * 0.5f);
+        ImU32 fg = genre == 0 ? kSignal : genre == 1 ? kEncre : kEteint;
+        if (genre == 1) c.d->AddRectFilled(pa, pb, kAmbre, 2 * s);
+        else {
+            if (sur_dalle) fg = kEncre;
+            c.d->AddRect(pa, pb, genre == 0 ? fg : sur_dalle ? alpha(kEncre, 0.5f) : kContour, 2 * s, 0, trait);
+        }
+        texte_milieu(c, c.f.code, cpx, pa.x + 6 * s, ym + 0.5f * s, fg, t);
+        return pb.x - pa.x;
+    };
+    // une ligne entre xa et xb (allure HUD : la ligne choisie est une dalle orange aux coins coupés)
     auto ligne = [&](const Vu& v, int i, float xa, float xb, float ya, bool choisi) {
         const float yb = ya + h_ligne, ym = (ya + yb) * 0.5f;
         g_zones.push_back({ImVec2(xa, ya), ImVec2(xb, yb), Z_LIGNE, i});
+        const bool dalle = choisi && !v.eteinte;   // fond plein : textes en encre
         if (choisi) {
-            c.d->AddRectFilled(ImVec2(xa + trait, ya), ImVec2(xb - trait, yb), kFondLigne);
-            c.d->AddRectFilled(ImVec2(xa + trait, ya), ImVec2(xa + trait + 3 * s, yb), kVert);
+            const ImVec2 da(xa + trait, ya + 1 * s), db(xb - trait - 6 * s, yb - 2 * s);
+            if (v.eteinte) {
+                c.d->AddRectFilled(da, db, kRelief2);
+                c.d->AddRectFilled(da, ImVec2(da.x + 3 * s, db.y), kVert);
+            } else {
+                const ImU32 fond = v.danger ? kDanger : kVert;
+                // (sans lèvre sombre dessous : demande de David, 2026-12-05)
+                rect_coupe(c.d, da, db, 10 * s, 0b0100, fond);
+            }
         }
-        texte_milieu(c, c.f.texte, px, xa + bord, ym, v.eteinte ? kEteint : choisi ? kBlanc : kTexte, v.nom.c_str());
+        const ImU32 col_nom = v.eteinte ? kEteint : dalle ? kEncre : v.danger ? kDanger : kTexte;
+        texte_milieu(c, c.f.texte, px, xa + bord, ym, col_nom, v.nom.c_str());
         const float xr = xb - bord;
-        const ImU32 col = v.eteinte ? kEteint : v.alerte || v.attend ? kAmbre : choisi ? kVert : kVertPale;
+        const ImU32 col = v.eteinte ? kEteint : v.alerte || v.attend ? (dalle ? kEncre : kAmbre) : dalle ? kEncre : kVertPale;
+        // la pastille de la ligne : redémarrer (changée), au lancement (pas changée), direct (vaut tout de suite)
+        auto pastille = [&](float xd) {
+            if (v.relance) puce(xd, ym, T("puce_relance"), 1, dalle);
+            else if (v.demande && choisi) puce(xd, ym, T("puce_demande"), 2, dalle);   // sur la ligne choisie seulement
+            else if (v.vif && choisi) puce(xd, ym, T("puce_vif"), 0, dalle);
+        };
         if (v.genre == G_CURSEUR) {
-            const float fl = 16 * s, piste = 190 * s, ep = 3 * s;
+            const float fl = 16 * s, piste = 190 * s, ep = 1 * s;
             // place de la valeur : fixe, pour que la piste ne bouge pas pendant qu'on la tire
 #ifdef __APPLE__   // la résolution de rendu y ajoute le nom de l'agrandisseur
             const char* const long_max = "100% · 8888×8888 (MetalFX)";
@@ -1856,15 +2001,21 @@ void dessiner_menu(ui::Ctx& c) {
 #endif
             const float nombre = v.large ? std::max(64 * s, taille_de(c.f.gras, px, long_max).x + 16 * s) : 64 * s;
             const float x1 = xr - fl - nombre, x0 = x1 - piste;
-            c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x1, ym + ep), alpha(kVertFonce, 0.45f), ep);
-            c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x0 + piste * v.part, ym + ep), choisi ? kVert : kVertFonce, ep);
-            c.d->AddCircleFilled(ImVec2(x0 + piste * v.part, ym), 7 * s, choisi ? kBlanc : kVertPale);
+            // piste fine graduée tous les 10 %, remplissage, curseur carré
+            c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(x1, ym + ep), dalle ? alpha(kEncre, 0.3f) : kRelief2);
+            if (!dalle)
+                for (int k = 0; k <= 10; k++) {
+                    const float tx = x0 + piste * k / 10.0f;
+                    c.d->AddLine(ImVec2(tx, ym - (k % 5 ? 3 : 5) * s), ImVec2(tx, ym + (k % 5 ? 3 : 5) * s), kContour, trait);
+                }
+            const float xt = x0 + piste * v.part;
+            c.d->AddRectFilled(ImVec2(x0, ym - ep), ImVec2(xt, ym + ep), dalle ? kEncre : choisi ? kVert : kVertFonce);
+            c.d->AddRectFilled(ImVec2(xt - 4 * s, ym - 7 * s), ImVec2(xt + 4 * s, ym + 7 * s), dalle ? kEncre : kVertPale);
             texte_milieu_droite(c, c.f.gras, px, xr - fl, ym, col, v.valeur.c_str());   // aligné sur les valeurs des choix
             g_zones.push_back({ImVec2(x0 - 8 * s, ya), ImVec2(x1 + 8 * s, yb), Z_CURSEUR, i});
-            if (v.relance) texte_milieu_droite(c, c.f.texte, 12 * s, x0 - 14 * s, ym, kAmbre, T("relance"));
-            else if (v.demande) texte_milieu_droite(c, c.f.texte, 12 * s, x0 - 14 * s, ym, kEteint, T(v.demande));
+            pastille(x0 - 16 * s);
         } else {
-            const bool fleches = choisi && v.genre == G_CHOIX && !v.eteinte;
+            const bool choix = v.genre == G_CHOIX && !v.eteinte;
             const float fl = 16 * s;   // place d'une flèche
             const float place = (xb - xa) * 0.52f - 2 * fl;
             const float vpx = taille_qui_tient(c.f.gras, px, 11 * s, s, place, v.valeur.c_str());
@@ -1872,24 +2023,35 @@ void dessiner_menu(ui::Ctx& c) {
             const float tx = xr - fl - tw;
             if (g_vue == V_CLAVIER && i < nb_touches()) {   // la touche dans sa case : c'est elle qu'on clique pour la changer
                 const ImVec2 ka(tx - 12 * s, ya + 5 * s), kb(xr + 8 * s, yb - 5 * s);
-                c.d->AddRectFilled(ka, kb, v.attend ? rvb(0xF2C14E, 36) : rvb(0x0FA14A, 14), 4 * s);
-                c.d->AddRect(ka, kb, v.attend ? kAmbre : choisi ? kVert : kTrait, 4 * s, 0, trait);
+                c.d->AddRectFilled(ka, kb, v.attend ? opacite(kAmbre, 36) : dalle ? alpha(kEncre, 0.12f) : kRelief, 2 * s);
+                c.d->AddRect(ka, kb, v.attend ? kAmbre : dalle ? kEncre : kContour, 2 * s, 0, trait);
                 g_zones.push_back({ka, kb, Z_TOUCHE, i});
             }
             texte_milieu(c, c.f.gras, vpx, tx, ym, col, v.valeur.c_str());
-            if (fleches) {
-                triangle(c, ImVec2(xr - 5 * s, ym), 10 * s, 1, kVert);
-                triangle(c, ImVec2(tx - fl + 5 * s, ym), 10 * s, 0, kVert);
+            float xg = tx - fl;   // bord gauche de ce qui est dessiné à droite
+            if (choix) {   // flèches toujours là (éteintes hors de la ligne choisie)
+                const ImU32 fc = dalle ? kEncre : kEteint;
+                triangle(c, ImVec2(xr - 5 * s, ym), 9 * s, 1, fc);
+                triangle(c, ImVec2(tx - fl + 5 * s, ym), 9 * s, 0, fc);
+                if (v.options >= 2) {   // une pastille par option, celle en service pleine
+                    const float pp = 5 * s, ecart = 4 * s, wp = v.options * pp + (v.options - 1) * ecart;
+                    const float px0 = xg - 8 * s - wp;
+                    for (int k = 0; k < v.options; k++) {
+                        const ImVec2 qa(px0 + k * (pp + ecart), ym - pp * 0.5f);
+                        const ImU32 qc = k == v.rang ? (dalle ? kEncre : kVertPale) : (dalle ? alpha(kEncre, 0.3f) : kContour);
+                        c.d->AddRectFilled(qa, qa + ImVec2(pp, pp), qc);
+                    }
+                    xg = px0;
+                }
             } else if (v.genre == G_PAGE) {
-                triangle(c, ImVec2(xr - 5 * s, ym), 10 * s, 1, choisi ? kVert : kGris);
+                triangle(c, ImVec2(xr - 5 * s, ym), 9 * s, 1, dalle ? kEncre : kGris);
             }
             if (v.genre == G_CHOIX) {   // moitié gauche : la valeur d'avant ; moitié droite : la suivante
                 const float xm = tx + tw * 0.5f;
                 g_zones.push_back({ImVec2(tx - fl - 8 * s, ya), ImVec2(xm, yb), Z_GAUCHE, i});
                 g_zones.push_back({ImVec2(xm, ya), ImVec2(xb, yb), Z_DROITE, i});
             }
-            if (v.relance) texte_milieu_droite(c, c.f.texte, 12 * s, tx - fl - 14 * s, ym, kAmbre, T("relance"));
-            else if (v.demande) texte_milieu_droite(c, c.f.texte, 12 * s, tx - fl - 14 * s, ym, kEteint, T(v.demande));
+            pastille(xg - 14 * s);
         }
     };
     if (g_vue == V_CONTROLES) {   // la liste des sections à gauche, la page de la section à droite
@@ -1905,7 +2067,7 @@ void dessiner_menu(ui::Ctx& c) {
             snprintf(cle, sizeof cle, "sec_%d", i);
             const float lw = sb.x - sa.x - 20 * s;
             const float npx = taille_qui_tient(c.f.titre, 16 * s, 9 * s, s, lw, T(cle));
-            texte_milieu(c, c.f.texte, 10 * s, sa.x + 12 * s, sa.y + 15 * s, main_ ? kEncre : kEteint, codes[i]);
+            texte_milieu(c, c.f.code, 10 * s, sa.x + 12 * s, sa.y + 15 * s, main_ ? kEncre : kEteint, codes[i]);
             texte_milieu(c, c.f.titre, npx, sa.x + 12 * s, sa.y + 34 * s, main_ ? kEncre : ici ? kVert : kGris, T(cle));
             g_zones.push_back({sa, sb, Z_SECTION, i});
         }
@@ -1954,12 +2116,42 @@ void dessiner_menu(ui::Ctx& c) {
         if (sel < defil) defil = sel;
         if (sel >= defil + visibles) defil = sel - visibles + 1;
         defil = std::clamp(defil, 0, std::max(0, n - visibles));
+        // allure HUD : un rail à gauche nomme les groupes (code, nom, crochet) ; les lignes commencent après lui
+        const float rail = 128 * s, xl = a.x + rail - bord + 12 * s;
+        const std::vector<int> lv = lignes_de(g_vue);
+        std::vector<const char*> grp(n, nullptr);
+        std::vector<int> rang(n, 0);
+        for (int i = 0, r = 0; i < n && i < (int)lv.size(); i++) {
+            grp[i] = groupe_de(g_lignes[lv[i]]);
+            if (i > 0 && grp[i] != grp[i - 1]) r++;
+            rang[i] = r;
+        }
         for (int k = 0; k < visibles && defil + k < n; k++) {
             const int i = defil + k;
             const Vu v = voir(g_vue, i);
             const bool choisi = i == sel;
             if (choisi) choisie = v;
-            ligne(v, i, a.x, b.x, y + k * h_ligne, choisi);
+            const float ya = y + k * h_ligne;
+            if (grp[i] && (k == 0 || grp[i] != grp[i - 1])) {   // début d'un groupe (ou du morceau visible)
+                int fin = k;
+                while (fin + 1 < visibles && defil + fin + 1 < n && grp[defil + fin + 1] == grp[i]) fin++;
+                const float yf = y + (fin + 1) * h_ligne;
+                bool dedans = false;
+                for (int q = k; q <= fin; q++) dedans |= defil + q == sel;
+                if (k > 0) c.d->AddLine(ImVec2(a.x + bord, ya), ImVec2(b.x - bord, ya), alpha(kTrait, 0.7f), trait);
+                char code[12];
+                snprintf(code, sizeof code, "%02d.%d", g_vue + 1, rang[i] + 1);
+                texte_milieu(c, c.f.code, 10 * s, a.x + bord, ya + 12 * s, kVert, code);
+                const std::string nom = T(grp[i]);
+                const float gpx = taille_qui_tient(c.f.code, 10.5f * s, 9 * s, s, rail - bord - 20 * s, nom.c_str());
+                texte_milieu(c, c.f.code, gpx, a.x + bord, ya + 27 * s, dedans ? kTexte : kGris, nom.c_str());
+                const float xc = a.x + rail - 10 * s, ca = ya + 8 * s, cb = yf - 8 * s;
+                const ImU32 cc = dedans ? kGris : kContour;
+                c.d->AddLine(ImVec2(xc, ca), ImVec2(xc, cb), cc, trait);
+                c.d->AddLine(ImVec2(xc - 5 * s, ca), ImVec2(xc, ca), cc, trait);
+                c.d->AddLine(ImVec2(xc - 5 * s, cb), ImVec2(xc, cb), cc, trait);
+            }
+            ligne(v, i, grp[i] ? xl : a.x, b.x, ya, choisi);
         }
         if (n > visibles) {   // ascenseur
             const float piste = visibles * h_ligne, hb = piste * visibles / n, yb0 = y + piste * defil / n;
@@ -1976,7 +2168,7 @@ void dessiner_menu(ui::Ctx& c) {
 
     // ---- aide de la ligne choisie, puis ce qui est en service ou ce qui attend le prochain lancement
     {
-        const float largeur = pw - 2 * bord;
+        float largeur = pw - 2 * bord;
         float apx = 15 * s;
         std::string note;
         ImU32 note_col = kGris;
@@ -1993,12 +2185,23 @@ void dessiner_menu(ui::Ctx& c) {
             note = T("disposition_croix");
         } else if (g_vue == V_GRAPHISMES) {
             const std::string t = hote::technique(), carte = hote::carte();
-            if (!t.empty()) note = T("en_service") + t;
+            if (choisie.vif) note = T("vif_note");
+            if (!t.empty()) note += (note.empty() ? "" : "   ·   ") + std::string(T("en_service")) + t;
             if (!carte.empty()) note += (note.empty() ? "" : "   ·   ") + std::string(T("carte_service")) + carte;
+            note_col = kSignal;
         } else if (g_vue == V_COURBE || (g_vue == V_CONTROLES && g_section == SEC_STICKS && g_dans)) {
             note = T("sticks_essai");
         } else if (g_vue == V_JEU) {
-            note = T("tourne");
+            note = choisie.vif ? std::string(T("vif_note")) + "   ·   " + T("tourne") : T("tourne");
+            if (choisie.vif) note_col = kSignal;
+        }
+        // allure HUD : dans Graphismes et Jeu, le nom de la ligne en capitales dans la colonne du rail, l'aide à côté
+        const bool etiquette = (g_vue == V_GRAPHISMES || g_vue == V_JEU) && !choisie.nom.empty();
+        const float decal = etiquette ? 128 * s - bord + 12 * s : 0;
+        if (etiquette) {
+            const std::string nom = maj(choisie.nom);
+            // renvoyé à la ligne dans la colonne du rail
+            paragraphe(c, c.f.code, 10 * s, ImVec2(a.x + bord, y + 10 * s), kEteint, nom.c_str(), decal - 16 * s);
         }
         const float dispo = h_aide - 20 * s;
         auto hauteur = [&](float p) {
@@ -2006,10 +2209,11 @@ void dessiner_menu(ui::Ctx& c) {
             if (!note.empty()) t += p * 0.55f + paragraphe(c, c.f.texte, p * 0.9f, ImVec2(0, 0), 0, note.c_str(), largeur, false);
             return t;
         };
+        largeur -= decal;
         while (apx > 10 * s && hauteur(apx) > dispo) apx -= s;
         float ya = y + 10 * s;
-        ya += paragraphe(c, c.f.texte, apx, ImVec2(a.x + bord, ya), choisie.attend ? kAmbre : kTexte, choisie.aide.c_str(), largeur);
-        if (!note.empty()) paragraphe(c, c.f.texte, apx * 0.9f, ImVec2(a.x + bord, ya + apx * 0.55f), note_col, note.c_str(), largeur);
+        ya += paragraphe(c, c.f.texte, apx, ImVec2(a.x + bord + decal, ya), choisie.attend ? kAmbre : kTexte, choisie.aide.c_str(), largeur);
+        if (!note.empty()) paragraphe(c, c.f.texte, apx * 0.9f, ImVec2(a.x + bord + decal, ya + apx * 0.55f), note_col, note.c_str(), largeur);
     }
     y += h_aide;
     c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
@@ -2025,6 +2229,10 @@ void dessiner_menu(ui::Ctx& c) {
         partage = controls::ecrit_sur_manette(style_dessine(), Settings::P_BACK);
         if (g_attente || g_essai) {
             v.push_back({kTouche_, T("i_retour"), echap});
+        } else if (g_alerte) {
+            v.push_back({kGaucheDroite, T("i_choisir")});
+            v.push_back({kValider, T("i_valider"), entree});
+            v.push_back({kRetour, T("i_retour"), echap});
         } else {
             if (g_pad_dernier && g_vue == V_CONTROLES && !partage.empty()) v.push_back({kTouche_, T("i_essayer"), partage.c_str()});
             v.push_back({kHautBas, T("i_choisir")});
@@ -2038,6 +2246,54 @@ void dessiner_menu(ui::Ctx& c) {
         while (ipx > 9 * s && invites(c, ImVec2(0, 0), v.data(), (int)v.size(), ipx, false) > place) ipx -= s;
         const float iw = invites(c, ImVec2(0, 0), v.data(), (int)v.size(), ipx, false), ih = ipx + 10 * s;
         invites(c, ImVec2(b.x - bord - iw, y + (h_invites - ih) * 0.5f), v.data(), (int)v.size(), ipx, true);
+        // allure HUD : à gauche, les changements qui attendent le prochain lancement
+        if (const int na = nb_en_attente()) {
+            const std::string t = na == 1 ? std::string(T("attente_1")) : std::to_string(na) + T("attente_n");
+            const float cpx = 10.5f * s, ym = y + h_invites * 0.5f, xd = a.x + bord;
+            if (xd + 15 * s + taille_de(c.f.code, cpx, t.c_str()).x + 24 * s < b.x - bord - iw) {
+                c.d->AddRectFilled(ImVec2(xd, ym - 3.5f * s), ImVec2(xd + 7 * s, ym + 3.5f * s), kAmbre);
+                texte_milieu(c, c.f.code, cpx, xd + 15 * s, ym, kAmbre, t.c_str());
+            }
+        }
+    }
+
+    // ---- « Quitter le jeu ? » : le menu entier passe au rouge, la fenêtre se pose au milieu du panneau
+    if (g_alerte) {
+        teinter_rouge(c.d, v0);
+        c.d->AddRectFilled(a, b, rvb(0x000000, 110));
+        const ImU32 rouge = kDanger, fond = rvb(0x170607, 250), texte_pale = rvb(0xF6D3D5);
+        const char* noms[kAlerteBoutons] = {T("q_non"), T("q_relancer"), T("q_oui")};
+        const char* aides[kAlerteBoutons] = {T("q_non_aide"), T("q_relancer_aide"), T("q_oui_aide")};
+        const float pad = 26 * s, bh = 40 * s, gap = 10 * s, px_aide = 15 * s;
+        float bw = 120 * s;
+        for (const char* nm : noms) bw = std::max(bw, taille_de(c.f.gras, 17 * s, nm).x + 36 * s);
+        float largeur = 3 * bw + 2 * gap;
+        for (const char* t : aides) largeur = std::max(largeur, taille_de(c.f.texte, px_aide, t).x);
+        largeur = std::min(largeur + 2 * pad, pw - 2 * bord);
+        const std::string titre = maj(T("q_titre"));
+        const float fh = 44 * s + 34 * s + bh + 2 * pad;
+        const ImVec2 fa(std::floor((a.x + b.x - largeur) * 0.5f), std::floor((a.y + b.y - fh) * 0.5f)), fb(fa.x + largeur, fa.y + fh);
+        rect_coupe(c.d, fa, fb, 14 * s, 0b0101, fond);
+        rect_coupe(c.d, fa, fb, 14 * s, 0b0101, rouge, false, std::max(1.0f, 1.5f * s));
+        float yy = fa.y + pad + 14 * s;
+        const float tx = fa.x + pad + texte_milieu(c, c.f.code, 10.5f * s, fa.x + pad, yy, rouge, "[ ! ]") + 12 * s;
+        texte_milieu(c, c.f.titre, 22 * s, tx, yy, kBlanc, titre.c_str());
+        yy += 36 * s;
+        // l'aide suit le bouton choisi ; trop longue pour la fenêtre, elle rapetisse
+        float pa = px_aide;
+        while (pa > 10 * s && taille_de(c.f.texte, pa, aides[g_alerte_sel]).x > largeur - 2 * pad) pa -= s;
+        texte_milieu(c, c.f.texte, pa, fa.x + pad, yy, texte_pale, aides[g_alerte_sel]);
+        yy += 30 * s;
+        float bx = fb.x - pad - (3 * bw + 2 * gap);
+        for (int i = 0; i < kAlerteBoutons; i++) {
+            const ImVec2 ba(bx, yy), bb(bx + bw, yy + bh);
+            const bool ici = i == g_alerte_sel;
+            if (ici) rect_coupe(c.d, ba, bb, 8 * s, 0b0100, rouge);
+            else rect_coupe(c.d, ba, bb, 8 * s, 0b0100, rvb(0x2A0C0F)), rect_coupe(c.d, ba, bb, 8 * s, 0b0100, rvb(0x7A2A2F), false, trait);
+            texte_milieu_centre(c, c.f.gras, 17 * s, (ba.x + bb.x) * 0.5f, (ba.y + bb.y) * 0.5f, ici ? kEncre : texte_pale, noms[i]);
+            g_zones.push_back({ba, bb, Z_ALERTE, i});
+            bx += bw + gap;
+        }
     }
 
     // ---- souris : la ligne sous le curseur est choisie quand il bouge (jamais pendant une attente)
@@ -2045,7 +2301,10 @@ void dessiner_menu(ui::Ctx& c) {
     if (hote::souris(&mx, &my) && (std::fabs(mx - g_souris_x) > 1 || std::fabs(my - g_souris_y) > 1)) {
         const bool premier = g_souris_x < 0;
         g_souris_x = mx, g_souris_y = my;
-        if (!premier && !g_attente && !g_essai && g_tire < 0) {   // pendant qu'un curseur est tiré, la ligne ne change pas
+        if (!premier && g_alerte) {
+            for (const Zone& z : g_zones)
+                if (z.genre == Z_ALERTE && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y) g_alerte_sel = z.i;
+        } else if (!premier && !g_attente && !g_essai && g_tire < 0) {   // pendant qu'un curseur est tiré, la ligne ne change pas
             for (const Zone& z : g_zones)
                 if ((z.genre == Z_LIGNE || z.genre == Z_CASE) && mx >= z.a.x && mx < z.b.x && my >= z.a.y && my < z.b.y &&
                     (sel != z.i || (g_vue == V_CONTROLES && !g_dans))) {
@@ -2080,7 +2339,7 @@ void dessiner_compteur(ui::Ctx& c) {
         const float bas = c.h - m - (rappel_visible() ? 44 * s : 0);
         a = ImVec2(m, bas - hh - h2), b = ImVec2(m + larg, bas);
     }
-    c.d->AddRectFilled(a, b, rvb(0x030604, 190), 4 * s);
+    c.d->AddRectFilled(a, b, opacite(kFond, 200), 4 * s);
     texte_milieu(c, c.f.gras, px, a.x + pad_x, a.y + hh * 0.5f, kVert, t);
     if (u[0]) texte_milieu(c, c.f.texte, px2, a.x + pad_x, a.y + hh + h2 * 0.5f - 2 * s, kVertPale, u);
 }
@@ -2093,7 +2352,7 @@ void dessiner_rappel(ui::Ctx& c) {
     c2.pad = false;
     const float iw = invites(c2, ImVec2(0, 0), &in, 1, px, false);
     const ImVec2 a(m, c.h - m - hh - 2 * 6 * s), b(m + iw + 2 * pad_x, c.h - m);
-    c.d->AddRectFilled(a, b, rvb(0x030604, 200), 5 * s);
+    c.d->AddRectFilled(a, b, opacite(kFond, 210), 5 * s);
     invites(c2, ImVec2(a.x + pad_x, a.y + 6 * s), &in, 1, px, true);
 }
 
@@ -2319,6 +2578,7 @@ void dessiner(float w, float h) {
     auto point = [](int e) { return e == Settings::P_NORD ? 0 : e == Settings::P_EST ? 1 : e == Settings::P_OUEST ? 2 : 3; };
     c.point_valider = point(entree_valider());
     c.point_retour = point(entree_retour());
+    ui::theme(settings().menu_colors);
     if (settings().show_fps) dessiner_compteur(c);
     if (g_ouvert) dessiner_menu(c);
     else if (g_demarrage) dessiner_demarrage(c);

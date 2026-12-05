@@ -21,6 +21,7 @@ struct Polices {
     ImFont* texte = nullptr;   // lignes, aide, invites
     ImFont* gras = nullptr;    // valeur choisie, boutons
     ImFont* titre = nullptr;   // titre, onglets
+    ImFont* code = nullptr;    // allure HUD : codes, pastilles, groupes (écriture d'écran de drone) ; sinon titre
 };
 const Polices& polices();
 
@@ -32,14 +33,81 @@ inline ImU32 alpha(ImU32 c, float k) {
     return (c & ~IM_COL32_A_MASK) | ((ImU32)std::clamp(a, 0, 255) << IM_COL32_A_SHIFT);
 }
 
-// ---- couleurs : celles du launcher (launcher/dessin.cpp) ----
-constexpr ImU32 kVert = rvb(0x3CFF7A), kVertFonce = rvb(0x0FA14A), kVertPale = rvb(0x9FE8B8), kTexte = rvb(0xD8F7E3),
-                kBlanc = rvb(0xEFFFF4), kGris = rvb(0x6F9A80), kAmbre = rvb(0xF2C14E), kNoir = rvb(0x030604),
-                kFond = rvb(0x050B08, 250),        // le panneau
-                kFondLigne = rvb(0x3CFF7A, 24),    // la ligne choisie
-                kTrait = rvb(0x0FA14A, 170),       // filets
-                kVoile = rvb(0x000000, 165),       // le jeu derrière le menu
-                kTouche = rvb(0xD8F7E3), kEncre = rvb(0x06140C), kEteint = rvb(0x5C7868);
+// ---- couleurs : allure HUD (branche menu-hud ; le système de design « Star Fox HUD Menu », tokens.json) ----
+// Les anciens noms sont gardés pour que menu.cpp et menu_controls.cpp suivent sans changement : kVert est l'accent
+// (orange : « vous êtes ici »), kAmbre l'attente d'un redémarrage (jaune, plus clair que l'orange).
+// Variables, pas constantes : la palette suit le réglage menu_colors (theme(), appelée à chaque image).
+inline ImU32 kVert, kVertFonce, kVertPale, kTexte, kBlanc, kGris, kAmbre, kNoir, kFond, kFondLigne, kTrait, kVoile, kTouche,
+    kEncre, kEteint, kSignal, kDanger, kRelief, kRelief2, kContour;
+inline int g_theme = -1;
+/// La même couleur avec une autre opacité (0-255)
+inline ImU32 opacite(ImU32 c, int a) { return (c & ~IM_COL32_A_MASK) | ((ImU32)std::clamp(a, 0, 255) << IM_COL32_A_SHIFT); }
+/// 0 Cockpit : orange sur graphite (tokens.json « dark »). 1 Menthe : vert d'eau sur bleu-vert nuit (tokens.json « mint »),
+/// d'après les références de David du 2026-12-05 (écran OCO, traînées bleu-vert, HUD vert « test protocol ») :
+/// l'accent est la menthe, « direct » passe au bleu électrique pour ne pas se confondre avec lui.
+inline void theme(int t) {
+    t = t == 1 ? 1 : 0;
+    if (t == g_theme) return;
+    g_theme = t;
+    struct P { unsigned accent, fonce, encre2, texte, ambre, noir, fond, trait, voile, touche, encre, eteint, signal, danger,
+               relief, relief2, contour; };
+    static const P p[2] = {
+        {0xF26B2A, 0x8A3A14, 0xA4ADB7, 0xE9EDF1, 0xFFC93C, 0x07080A, 0x0B0D10, 0x2A3139, 0x000000, 0xDFE4EA, 0x0B0C0E,
+         0x7A838D, 0x3FE3D2, 0xE5484D, 0x14181D, 0x1D232A, 0x5D6874},
+        {0x34E8A8, 0x0F6B52, 0x9BB9B6, 0xE4F4F1, 0xFFD24A, 0x020809, 0x061316, 0x183136, 0x01080B, 0xDAF0EB, 0x03130E,
+         0x6C8C89, 0x4DA8FF, 0xFF5262, 0x0B1D21, 0x12292E, 0x3E656B},
+    };
+    const P& q = p[t];
+    kVert = rvb(q.accent), kVertFonce = rvb(q.fonce), kVertPale = rvb(q.encre2), kTexte = rvb(q.texte);
+    kBlanc = rvb(0xFFFFFF), kGris = rvb(q.encre2), kAmbre = rvb(q.ambre), kNoir = rvb(q.noir);
+    kFond = rvb(q.fond, 248), kFondLigne = rvb(q.accent, 36), kTrait = rvb(q.trait), kVoile = rvb(q.voile, 168);
+    kTouche = rvb(q.touche), kEncre = rvb(q.encre), kEteint = rvb(q.eteint);
+    kSignal = rvb(q.signal), kDanger = rvb(q.danger), kRelief = rvb(q.relief), kRelief2 = rvb(q.relief2), kContour = rvb(q.contour);
+}
+
+/// Polygone plein d'un rectangle aux coins coupés à 45° : coins 0 haut gauche, 1 haut droit, 2 bas droit, 3 bas gauche
+inline void rect_coupe(ImDrawList* d, ImVec2 a, ImVec2 b, float coupe, unsigned coins, ImU32 col, bool plein = true,
+                       float ep = 1.0f) {
+    ImVec2 p[8];
+    int n = 0;
+    auto c = [&](unsigned i) { return (coins >> i & 1) && coupe > 0; };
+    if (c(0)) p[n++] = ImVec2(a.x, a.y + coupe), p[n++] = ImVec2(a.x + coupe, a.y);
+    else p[n++] = a;
+    if (c(1)) p[n++] = ImVec2(b.x - coupe, a.y), p[n++] = ImVec2(b.x, a.y + coupe);
+    else p[n++] = ImVec2(b.x, a.y);
+    if (c(2)) p[n++] = ImVec2(b.x, b.y - coupe), p[n++] = ImVec2(b.x - coupe, b.y);
+    else p[n++] = b;
+    if (c(3)) p[n++] = ImVec2(a.x + coupe, b.y), p[n++] = ImVec2(a.x, b.y - coupe);
+    else p[n++] = ImVec2(a.x, b.y);
+    if (plein) d->AddConvexPolyFilled(p, n, col);
+    else d->AddPolyline(p, n, col, ImDrawFlags_Closed, ep);
+}
+/// Les équerres des coins du panneau (cadre de visée)
+inline void equerres(ImDrawList* d, ImVec2 a, ImVec2 b, float l, float e, float ep, ImU32 col) {
+    const ImVec2 A(a.x - e, a.y - e), B(b.x + e, b.y + e);
+    d->AddLine(A, ImVec2(A.x + l, A.y), col, ep), d->AddLine(A, ImVec2(A.x, A.y + l), col, ep);
+    d->AddLine(ImVec2(B.x, A.y), ImVec2(B.x - l, A.y), col, ep), d->AddLine(ImVec2(B.x, A.y), ImVec2(B.x, A.y + l), col, ep);
+    d->AddLine(ImVec2(A.x, B.y), ImVec2(A.x + l, B.y), col, ep), d->AddLine(ImVec2(A.x, B.y), ImVec2(A.x, B.y - l), col, ep);
+    d->AddLine(B, ImVec2(B.x - l, B.y), col, ep), d->AddLine(B, ImVec2(B.x, B.y - l), col, ep);
+}
+
+/// Tout ce qui est dessiné depuis le sommet v0 passe au rouge (fenêtre « Quitter le jeu ? ») : la luminance de chaque
+/// couleur choisit sa place sur une rampe rouge sombre → rouge danger → rose pâle ; l'opacité ne change pas
+inline void teinter_rouge(ImDrawList* d, int v0) {
+    auto mix = [](float x, float y, float t) { return x + (y - x) * t; };
+    for (int i = v0; i < d->VtxBuffer.Size; i++) {
+        ImU32& col = d->VtxBuffer[i].col;
+        const float r = (col >> IM_COL32_R_SHIFT & 0xFF) / 255.0f, g = (col >> IM_COL32_G_SHIFT & 0xFF) / 255.0f,
+                    b = (col >> IM_COL32_B_SHIFT & 0xFF) / 255.0f;
+        const unsigned al = col >> IM_COL32_A_SHIFT & 0xFF;
+        const float l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        float o[3];
+        static const float sombre[3] = {0x1C, 0x07, 0x09}, rouge[3] = {0xE5, 0x48, 0x4D}, pale[3] = {0xFF, 0xDD, 0xDE};
+        for (int k = 0; k < 3; k++)
+            o[k] = l < 0.5f ? mix(sombre[k], rouge[k], l / 0.5f) : mix(rouge[k], pale[k], (l - 0.5f) / 0.5f);
+        col = IM_COL32((int)o[0], (int)o[1], (int)o[2], al);
+    }
+}
 
 /// L'unité : pixels par point, d'après la hauteur de la fenêtre et la taille du menu (1 petit, 2 moyen, 3 grand)
 inline float unite(float h, int taille) {

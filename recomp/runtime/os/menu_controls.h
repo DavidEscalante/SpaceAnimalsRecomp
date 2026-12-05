@@ -12,7 +12,7 @@ namespace menu {
 
 // places des éléments au dernier dessin, pour la souris (menu.cpp)
 enum GenreZone { Z_LIGNE, Z_ONGLET, Z_GAUCHE, Z_DROITE, Z_CURSEUR, Z_SECTION, Z_STICK, Z_CASE, Z_CASE_GAUCHE, Z_CASE_DROITE, Z_COURBE,
-                 Z_TOUCHE };   // la touche d'une ligne de la page du clavier : un clic la change
+                 Z_TOUCHE, Z_ALERTE };   // Z_ALERTE : un bouton de la fenêtre « Quitter le jeu ? »   // la touche d'une ligne de la page du clavier : un clic la change
 struct Zone {
     ImVec2 a, b;
     int genre, i;

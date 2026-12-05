@@ -135,6 +135,17 @@ for the common ones; those that need a restart of the game are marked "needs res
 | `cutscene_bars = false` | Remove the black bars in cutscenes | `true` |
 | `async_shaders = true` | Compile new shaders in the background | `true` on macOS |
 | `hdr = auto` | HDR picture when the screen is in HDR (`auto`, `true`, `false`); also in the F1 menu | `auto` |
+| `menu_colors = mint` | Colours of the F1 menu (`mint`, `cockpit`); also in the F1 menu | `mint` |
+
+### The F1 menu
+
+The menu has a flight-HUD look, with the Graphics and Game settings sorted into groups. **F1 → Game → Menu colours**
+switches between Mint (the default) and the orange Cockpit colours at once. **Quit the game** asks first: **No**,
+**Restart** (closes the game and starts it again without the start screen, so that waiting changes apply) or **Yes**.
+
+On macOS the HUD fonts are optional and are not included here. The menu uses them when they are installed in
+`~/Library/Fonts` or `/Library/Fonts`, and other fonts when they are not: `Orbitron-Bold.ttf` for titles,
+`Saira-SemiBold.ttf` and `Saira-Regular.ttf` for text and values, `UAV-OSD-Sans-Mono.ttf` for the small codes.
 
 ### Ultrawide
 

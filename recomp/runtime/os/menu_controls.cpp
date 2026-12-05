@@ -146,7 +146,7 @@ void corps(Ctx& c, const Plan& g, float ep) {
         }
     };
     trace();
-    c.d->PathFillConcave(rvb(0x0FA14A, 18));
+    c.d->PathFillConcave(opacite(kRelief2, 200));
     trace();
     c.d->PathStroke(kVertFonce, ImDrawFlags_Closed, ep);
 }
@@ -156,7 +156,7 @@ void manette_dessinee(Ctx& c, const Plan& g, const Disposition& d, int choisie) 
     const Places q = places(d.style);
     auto appuye = [&](int e) { return (d.appuyes >> e & 1) != 0; };
     // remplissage d'un élément : choisi (case), appuyé, ou au repos
-    auto fond = [&](int e) { return e == choisie ? (d.attente ? kAmbre : kVert) : appuye(e) ? alpha(kVert, 0.55f) : rvb(0x06140C, 220); };
+    auto fond = [&](int e) { return e == choisie ? (d.attente ? kAmbre : kVert) : appuye(e) ? alpha(kVert, 0.55f) : opacite(kFond, 230); };
     auto encre = [&](int e) { return e == choisie ? kEncre : appuye(e) ? kBlanc : kVertPale; };
     auto bord = [&](int e) { return e == choisie ? (d.attente ? kAmbre : kVert) : kVertFonce; };
 
@@ -167,7 +167,7 @@ void manette_dessinee(Ctx& c, const Plan& g, const Disposition& d, int choisie) 
         const int ep_ = cote < 0 ? Settings::P_EPAULE_G : Settings::P_EPAULE_D;
         const float course = cote < 0 ? d.lt : d.rt;
         const ImVec2 ta = g.p(cote < 0 ? -138.f : 84.f, -134), tb = g.p(cote < 0 ? -84.f : 138.f, -108);
-        c.d->AddRectFilled(ta, tb, zt == choisie ? fond(zt) : rvb(0x06140C, 220), 10 * k, ImDrawFlags_RoundCornersTop);
+        c.d->AddRectFilled(ta, tb, zt == choisie ? fond(zt) : opacite(kFond, 230), 10 * k, ImDrawFlags_RoundCornersTop);
         if (zt != choisie && course > 0.01f)
             c.d->AddRectFilled(ImVec2(ta.x, tb.y - (tb.y - ta.y) * course), tb, alpha(kVert, 0.55f));
         c.d->AddRect(ta, tb, bord(zt), 10 * k, ImDrawFlags_RoundCornersTop, ep);
@@ -203,7 +203,7 @@ void manette_dessinee(Ctx& c, const Plan& g, const Disposition& d, int choisie) 
         const ImVec2 pts[12] = {m + ImVec2(-br, -lg), m + ImVec2(br, -lg), m + ImVec2(br, -br), m + ImVec2(lg, -br),
                                 m + ImVec2(lg, br),   m + ImVec2(br, br),  m + ImVec2(br, lg),  m + ImVec2(-br, lg),
                                 m + ImVec2(-br, br),  m + ImVec2(-lg, br), m + ImVec2(-lg, -br), m + ImVec2(-br, -br)};
-        c.d->AddConcavePolyFilled(pts, 12, rvb(0x06140C, 220));
+        c.d->AddConcavePolyFilled(pts, 12, opacite(kFond, 230));
         const struct { int e; ImVec2 a, b; } bras[4] = {
             {Settings::P_HAUT, m + ImVec2(-br, -lg), m + ImVec2(br, -br)}, {Settings::P_BAS, m + ImVec2(-br, br), m + ImVec2(br, lg)},
             {Settings::P_GAUCHE, m + ImVec2(-lg, -br), m + ImVec2(-br, br)}, {Settings::P_DROITE, m + ImVec2(br, -br), m + ImVec2(lg, br)}};
@@ -223,7 +223,7 @@ void manette_dessinee(Ctx& c, const Plan& g, const Disposition& d, int choisie) 
         const int e = cote ? Settings::P_STICK_D : Settings::P_STICK_G;
         const ImVec2 q0 = cote ? q.stick_d : q.stick_g, m = g.p(q0.x, q0.y);
         const float x = cote ? d.rx : d.lx, y = cote ? d.ry : d.ly;
-        c.d->AddCircleFilled(m, kRayonStick * k, rvb(0x06140C, 220));
+        c.d->AddCircleFilled(m, kRayonStick * k, opacite(kFond, 230));
         c.d->AddCircle(m, kRayonStick * k, bord(e), 0, ep);
         const ImVec2 t(m.x + x * 9 * k, m.y - y * 9 * k);
         c.d->AddCircleFilled(t, 17 * k, fond(e));
@@ -254,7 +254,7 @@ void hachures(Ctx& c, ImVec2 a, ImVec2 b, ImU32 col, F dedans) {
 void cadre(Ctx& c, ImVec2 a, ImVec2 b, const char* code, const std::string& nom, bool vif) {
     const float s = c.s, t = std::max(1.0f, s), lg = 12 * s;
     const ImU32 col = vif ? kVert : alpha(kVertFonce, 0.55f);
-    c.d->AddRectFilled(a, b, rvb(0x0FA14A, vif ? 20 : 8));
+    c.d->AddRectFilled(a, b, opacite(kVert, vif ? 20 : 8));
     for (int i = 0; i < 4; i++) {
         const ImVec2 p(i & 1 ? b.x : a.x, i & 2 ? b.y : a.y);
         const float dx = i & 1 ? -lg : lg, dy = i & 2 ? -lg : lg;
@@ -480,7 +480,7 @@ void dessiner_disposition(Ctx& c, ImVec2 a, ImVec2 b, const Disposition& d, std:
         const float total = lg_nom + 24 * s + fl + 8 * s + lg_val + 8 * s + fl;
         const float x = a.x + (w - total) * 0.5f;
         const ImVec2 za(x - 16 * s, a.y + 5 * s), zb(x + total + 16 * s, a.y + h_haut - 5 * s);
-        c.d->AddRectFilled(za, zb, choisi ? kFondLigne : rvb(0x0FA14A, 12), 3 * s);
+        c.d->AddRectFilled(za, zb, choisi ? kFondLigne : kRelief, 3 * s);
         c.d->AddRect(za, zb, choisi ? kVert : kTrait, 3 * s, 0, trait);
         texte_milieu(c, c.f.texte, px, x, ym, kGris, d.nom_style.c_str());
         const float xf = x + lg_nom + 24 * s;
@@ -510,7 +510,7 @@ void dessiner_disposition(Ctx& c, ImVec2 a, ImVec2 b, const Disposition& d, std:
             const float x0 = cote ? b.x - marge - lg_etiq : a.x + marge, x1 = x0 + lg_etiq;
             const ImVec2 za(x0, ym - hh * 0.5f), zb(x1, ym + hh * 0.5f);
             const ImU32 vif = d.attente && choisi ? kAmbre : kVert;
-            if (choisi) c.d->AddRectFilled(za, zb, d.attente ? rvb(0xF2C14E, 30) : rvb(0x3CFF7A, 34), 3 * s);
+            if (choisi) c.d->AddRectFilled(za, zb, d.attente ? opacite(kAmbre, 30) : opacite(kVert, 40), 3 * s);
             c.d->AddRectFilled(ImVec2(x0, zb.y - trait), zb, choisi ? vif : alpha(kVertFonce, 0.4f));
 
             // trait vers le bouton : de l'étiquette, tout droit puis en biais
@@ -529,7 +529,7 @@ void dessiner_disposition(Ctx& c, ImVec2 a, ImVec2 b, const Disposition& d, std:
             const float lg_p = 54 * s, h_p = std::min(24 * s, hh - 6 * s);
             const ImVec2 mp(cote ? x0 + 6 * s + lg_p * 0.5f : x1 - 6 * s - lg_p * 0.5f, ym);
             pastille(c, d.style, e, mp, lg_p, h_p, choisi ? vif : appuye ? kVert : kVertFonce, appuye || choisi ? kBlanc : kVertPale,
-                     appuye ? alpha(kVert, 0.4f) : rvb(0x06140C, 230));
+                     appuye ? alpha(kVert, 0.4f) : opacite(kFond, 240));
 
             const std::string& v = d.envoie[cs - C_GAUCHE];
             const char* t = d.attente && choisi ? "…" : v.empty() ? "—" : v.c_str();
@@ -551,8 +551,8 @@ void dessiner_disposition(Ctx& c, ImVec2 a, ImVec2 b, const Disposition& d, std:
         const float ym = b.y - h_bas * 0.5f, px = 15 * s;
         const float lg = taille_de(c.f.gras, px, d.essai_sortie.c_str()).x + 40 * s;
         const ImVec2 za(a.x + (w - lg) * 0.5f, ym - 14 * s), zb(za.x + lg, ym + 14 * s);
-        c.d->AddRectFilled(za, zb, rvb(0xF2C14E, 30), 3 * s);
-        if (d.sortie > 0) c.d->AddRectFilled(za, ImVec2(za.x + lg * std::min(1.0f, d.sortie), zb.y), rvb(0xF2C14E, 110), 3 * s);
+        c.d->AddRectFilled(za, zb, opacite(kAmbre, 30), 3 * s);
+        if (d.sortie > 0) c.d->AddRectFilled(za, ImVec2(za.x + lg * std::min(1.0f, d.sortie), zb.y), opacite(kAmbre, 110), 3 * s);
         c.d->AddRect(za, zb, kAmbre, 3 * s, 0, trait);
         texte_milieu_centre(c, c.f.gras, px, (za.x + zb.x) * 0.5f, ym, kBlanc, d.essai_sortie.c_str());
     } else {
@@ -565,7 +565,7 @@ void dessiner_disposition(Ctx& c, ImVec2 a, ImVec2 b, const Disposition& d, std:
             const bool choisi = d.choix == k;
             const float lg = k == C_ESSAI ? lg_e : lg_r;
             const ImVec2 za(x, ym - 14 * s), zb(x + lg, ym + 14 * s);
-            c.d->AddRectFilled(za, zb, choisi ? kVert : rvb(0x0FA14A, 12), 3 * s);
+            c.d->AddRectFilled(za, zb, choisi ? kVert : kRelief, 3 * s);
             c.d->AddRect(za, zb, choisi ? kVert : kTrait, 3 * s, 0, trait);
             texte_milieu_centre(c, c.f.gras, px, (za.x + zb.x) * 0.5f, ym, choisi ? kEncre : kVertPale,
                                 (k == C_ESSAI ? d.essayer : d.remettre).c_str());

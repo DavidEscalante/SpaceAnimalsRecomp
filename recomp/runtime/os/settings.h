@@ -201,6 +201,7 @@ struct Settings {
     // 2 moyen, 3 grand : sur un téléviseur, de loin).
     bool show_fps = false;
     int menu_size = 2;
+    int menu_colors = 1;   // couleurs du menu : 0 cockpit (orange), 1 menthe (vert d'eau, par défaut)
     // Manette dessinée à l'écran des contrôles du menu : 0 auto (celle détectée), 1 PlayStation, 2 Xbox, 3 Nintendo
     // (controller_style). Ne change que le dessin : ce que font les boutons reste donné par pad_….
     int controller_style = 0;

@@ -65,6 +65,7 @@ std::string nom_touche(unsigned scancode);   // present.cpp : nom de la touche s
 bool plein_ecran();                          // present.cpp : plein écran sans bordure (sinon fenêtré)
 void plein_ecran(bool oui);                  // present.cpp : bascule, comme Alt+Entrée
 void quitter();                              // present.cpp : ferme le jeu comme la croix de la fenêtre
+void relancer();                             // present.cpp : le ferme de même, puis le relance (sans l'écran de démarrage)
 bool souris(float* x, float* y);             // present.cpp : curseur dans la fenêtre du jeu, en pixels ; faux hors d'elle
 double images_par_seconde();                 // present.cpp : cadence mesurée (une valeur par seconde)
 int pic_ecran();                             // present.cpp : luminosité maximale annoncée par l'écran, 0 inconnue

@@ -346,9 +346,11 @@ const char* const kCleMenu = R"(
 ; taille du menu, small, medium ou large.
 ; In-game menu (F1, or Insert; on a controller: the centre button, or Back and Start together): it changes these
 ; settings while playing. show_fps: frames-per-second counter in the corner of the picture, true or false. menu_size:
-; size of the menu, small, medium or large.
+; size of the menu, small, medium or large. menu_colors : couleurs du menu, mint (par défaut) ou cockpit.
+; menu_colors: colours of the menu, mint (default) or cockpit.
 show_fps = false
 menu_size = medium
+menu_colors = mint
 )";
 
 std::string trim(const std::string& s) {
@@ -696,6 +698,11 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         else if (m == "medium" || m == "2" || m == "moyen") g_settings.menu_size = 2;
         else if (m == "large" || m == "3" || m == "grand") g_settings.menu_size = 3;
         else HLOG("cfg", "%s: menu_size = '%s' invalid (small, medium, large): ignored", src, v.c_str());
+    } else if (k == "menu_colors") {
+        const std::string m = lower(v);
+        if (m == "cockpit" || m == "orange" || m == "0") g_settings.menu_colors = 0;
+        else if (m == "mint" || m == "menthe" || m == "1") g_settings.menu_colors = 1;
+        else HLOG("cfg", "%s: menu_colors = '%s' invalid (cockpit, mint): ignored", src, v.c_str());
     } else if (k == "cold_page_release") {
         bool b;
         if (parse_bool(v, &b)) g_settings.cold_page_release = b;

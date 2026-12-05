@@ -309,6 +309,9 @@ void plein_ecran(bool oui) {   // la fenêtre est changée par son propre fil
 void quitter() {   // comme la croix de la fenêtre (WM_CLOSE : caches écrits, puis fin du processus)
     if (g_hwnd) PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
 }
+void relancer() {   // Windows : pas encore de relance, le jeu se ferme
+    quitter();
+}
 bool souris(float* x, float* y) {
     POINT p;
     RECT rc;
@@ -393,6 +396,12 @@ void gfx_present(const float rgba[4], uint64_t frame) {
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#endif
 
 // Icône du jeu (JPEG tiré de la copie du joueur par preparer.py) : décodée par stb_image (domaine public / MIT,
 // third_party/stb_image.h, v2.32), JPEG seulement.
@@ -489,6 +498,33 @@ namespace vkr {
 void save_caches();   // vk_render.cpp : écrit pipelines.cache
 }
 namespace {
+
+// « Redémarrer » du menu (fenêtre « Quitter le jeu ? ») : à la fermeture, le processus se remplace par un jeu neuf,
+// comme l'écran de démarrage le fait déjà (host_main.cpp), et sans repasser par cet écran
+std::atomic<bool> g_relancer{false};
+void relancer_processus() {
+    setenv("RECOMP_NO_START_SCREEN", "1", 1);
+#ifdef __APPLE__
+    char chemin[4096];
+    uint32_t taille = sizeof chemin;
+    if (_NSGetExecutablePath(chemin, &taille) == 0) execv(chemin, *_NSGetArgv());
+#else
+    std::vector<std::string> mots;   // la ligne de commande du processus, telle quelle
+    if (FILE* f = fopen("/proc/self/cmdline", "rb")) {
+        std::string m;
+        for (int ch; (ch = fgetc(f)) != EOF;)
+            if (ch) m += (char)ch;
+            else mots.push_back(m), m.clear();
+        fclose(f);
+    }
+    std::vector<char*> argv;
+    for (auto& m : mots) argv.push_back(m.data());
+    argv.push_back(nullptr);
+    if (!mots.empty()) execv("/proc/self/exe", argv.data());
+#endif
+    HLOG("gfx", "the game could not be restarted (%s): it closes", strerror(errno));
+    fflush(nullptr);
+}
 
 SDL_Surface* g_icone_jeu = nullptr;   // icône du jeu (fenêtre), nullptr sans elle
 
@@ -770,9 +806,10 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
             switch (e.type) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-                HLOG("gfx", "window closed: process exiting");
+                HLOG("gfx", g_relancer.load() ? "window closed: restarting the game" : "window closed: process exiting");
                 vkr::save_caches();   // pipelines créés pendant la partie
                 fflush(nullptr);
+                if (g_relancer.load()) relancer_processus();
                 _exit(0);
             case SDL_EVENT_WINDOW_FOCUS_GAINED: g_focus = true; break;
             case SDL_EVENT_WINDOW_FOCUS_LOST: g_focus = false, menu::relache(); break;
@@ -1186,6 +1223,10 @@ void quitter() {   // comme la croix de la fenêtre (caches écrits, puis fin du
     SDL_Event e{};
     e.type = SDL_EVENT_QUIT;
     SDL_PushEvent(&e);
+}
+void relancer() {   // de même, puis le processus se remplace par un jeu neuf (relancer_processus)
+    g_relancer = true;
+    quitter();
 }
 bool souris(float* x, float* y) {
     if (!g_win.load() || !g_focus.load() || !g_souris_dedans.load()) return false;

@@ -355,7 +355,7 @@ void texture(VkCommandBuffer cb, ImTextureData* tex) {
 }
 
 // ---------------------------------------------------------------- polices
-ImFont* police_fichier(const std::string& chemin, const char* nom) {
+ImFont* police_fichier(const std::string& chemin, const char* nom, float echelle = 1.0f) {
     FILE* f = fopen(chemin.c_str(), "rb");
     if (!f) return nullptr;
     fseek(f, 0, SEEK_END);
@@ -374,6 +374,7 @@ ImFont* police_fichier(const std::string& chemin, const char* nom) {
     }
     ImFontConfig cfg;
     snprintf(cfg.Name, sizeof cfg.Name, "%s", nom);
+    cfg.ExtraSizeScale = echelle;   // allure HUD : Saira, aux capitales plus petites que sa taille
     return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(octets, (int)taille, 18.0f, &cfg);
 }
 void charger_polices() {
@@ -405,7 +406,16 @@ void charger_polices() {
 #ifdef __APPLE__
         } else if ((texte = police_fichier("/System/Library/Fonts/Supplemental/Arial.ttf", "Arial"))) {   // macOS
             nom = "Arial";
-            gras = police_fichier("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "Arial Bold");
+            // allure HUD : les valeurs, onglets et titres en DIN Alternate (fournie avec macOS, même famille que Bahnschrift)
+            gras = police_fichier("/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf", "DIN Alternate Bold");
+            if (gras) {   // les signes que DIN Alternate n'a pas (·, flèches) : pris dans Arial Bold
+                nom = "Arial + DIN Alternate";
+                ImFontConfig cfg;
+                cfg.MergeMode = true;
+                cfg.DstFont = gras;
+                ImGui::GetIO().Fonts->AddFontFromFileTTF("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 18.0f, &cfg);
+            }
+            else gras = police_fichier("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "Arial Bold");
 #endif
         }
     }
@@ -425,7 +435,45 @@ void charger_polices() {
         nom = "Dear ImGui's own font";
     }
     if (!gras) gras = texte;
-    g_polices = {texte, gras, gras};
+    ImFont* titre = gras;
+    ImFont* code = nullptr;
+#ifdef __APPLE__
+    // allure HUD : Orbitron pour le titre et les onglets, UAV OSD Sans Mono pour les codes et les pastilles, pris dans
+    // les polices installées (~/Library/Fonts, /Library/Fonts) ; les signes qui leur manquent (accents, ·, flèches)
+    // viennent d'Arial Bold. Absentes : celles d'avant.
+    {
+        const char* home = getenv("HOME");
+        // repli : taille d'Arial Bold fondue dedans (UAV OSD dessine plus grand que sa taille : 24 pour que É, È suivent)
+        // repli 0 : aucun (la police a tous les signes) ; echelle : voir Saira
+        auto installee = [&](const char* fichier, const char* nom_police, float repli, float echelle = 1.0f) -> ImFont* {
+            for (const std::string d : {std::string(home ? home : "") + "/Library/Fonts/", std::string("/Library/Fonts/")}) {
+                if (ImFont* f = police_fichier(d + fichier, nom_police, echelle)) {
+                    if (repli <= 0) return f;
+                    ImFontConfig cfg;
+                    cfg.MergeMode = true;
+                    cfg.DstFont = f;
+                    ImGui::GetIO().Fonts->AddFontFromFileTTF("/System/Library/Fonts/Supplemental/Arial Bold.ttf", repli, &cfg);
+                    return f;
+                }
+            }
+            return nullptr;
+        };
+        const bool orbitron = (titre = installee("Orbitron-Bold.ttf", "Orbitron Bold", 18.0f)) != nullptr;
+        if (!orbitron) titre = gras;
+        code = installee("UAV-OSD-Sans-Mono.ttf", "UAV OSD Sans Mono", 24.0f);
+        // Saira : les valeurs (SemiBold) et, sauf RECOMP_MENU_SAIRA_TEXT=0, les noms des lignes et l'aide (Regular).
+        // Ses capitales font 0,437 de sa hauteur de ligne, contre 0,617 pour DIN Alternate et 0,641 pour Arial :
+        // agrandie de 1,41 et 1,47 pour leur ressembler. Tous les signes du menu y sont (accents, ·, ×, flèches).
+        bool saira = false;
+        if (ImFont* f = installee("Saira-SemiBold.ttf", "Saira SemiBold", 0, 1.41f)) gras = f, saira = true;
+        const char* st = getenv("RECOMP_MENU_SAIRA_TEXT");
+        if (!(st && *st == '0') && !getenv("RECOMP_MENU_FONT"))
+            if (ImFont* f = installee("Saira-Regular.ttf", "Saira", 0, 1.47f)) texte = f;
+        logf("menu", "HUD fonts: title %s, codes %s, values %s", orbitron ? "Orbitron" : "default", code ? "UAV OSD" : "default",
+             saira ? "Saira" : "default");
+    }
+#endif
+    g_polices = {texte, gras, titre, code ? code : titre};
     logf("menu", "menu font: %s", nom);
 }
 
