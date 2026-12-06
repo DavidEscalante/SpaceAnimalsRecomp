@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 512" width="760" height="512" role="img" aria-label="Average frames per second in each level, recorded play, 120 fps target">
+<rect width="760" height="512" rx="10" fill="#ffffff"/>
+<text x="24" y="32" font-size="17" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">Average fps in each level (recorded play)</text>
+<text x="24" y="52" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">127 min of normal play, 3440×1440, 100% render scale, target 120 fps. Right: share of seconds under 100 fps.</text>
+<line x1="150.0" y1="70" x2="150.0" y2="468" stroke="#e3e7ea"/>
+<text x="150.0" y="486" font-size="11" fill="#5b6770" text-anchor="middle" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">0</text>
+<line x1="265.0" y1="70" x2="265.0" y2="468" stroke="#e3e7ea"/>
+<text x="265.0" y="486" font-size="11" fill="#5b6770" text-anchor="middle" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">30</text>
+<line x1="380.0" y1="70" x2="380.0" y2="468" stroke="#e3e7ea"/>
+<text x="380.0" y="486" font-size="11" fill="#5b6770" text-anchor="middle" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">60</text>
+<line x1="495.0" y1="70" x2="495.0" y2="468" stroke="#e3e7ea"/>
+<text x="495.0" y="486" font-size="11" fill="#5b6770" text-anchor="middle" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">90</text>
+<line x1="610.0" y1="70" x2="610.0" y2="468" stroke="#e3e7ea"/>
+<text x="610.0" y="486" font-size="11" fill="#5b6770" text-anchor="middle" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">120</text>
+<text x="140" y="93" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Corneria</text>
+<rect x="150" y="81" width="447.4" height="16" rx="3" fill="#1f6fb2"/>
+<text x="591.35" y="93.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">116.7</text>
+<text x="624" y="93" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">6.4% under 100</text>
+<text x="140" y="119" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Sector Y</text>
+<rect x="150" y="107" width="451.6" height="16" rx="3" fill="#1f6fb2"/>
+<text x="595.5666666666666" y="119.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">117.8</text>
+<text x="624" y="119" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">3.8% under 100</text>
+<text x="140" y="145" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Katina</text>
+<rect x="150" y="133" width="451.6" height="16" rx="3" fill="#1f6fb2"/>
+<text x="595.5666666666666" y="145.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">117.8</text>
+<text x="624" y="145" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">2.0% under 100</text>
+<text x="140" y="171" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Sector X</text>
+<rect x="150" y="159" width="443.9" height="16" rx="3" fill="#1f6fb2"/>
+<text x="587.9" y="171.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">115.8</text>
+<text x="624" y="171" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">8.0% under 100</text>
+<text x="140" y="197" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Titania</text>
+<rect x="150" y="185" width="442.8" height="16" rx="3" fill="#1f6fb2"/>
+<text x="586.75" y="197.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">115.5</text>
+<text x="624" y="197" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">7.0% under 100</text>
+<text x="140" y="223" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Bolse</text>
+<rect x="150" y="211" width="434.7" height="16" rx="3" fill="#1f6fb2"/>
+<text x="578.7" y="223.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">113.4</text>
+<text x="624" y="223" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">15.6% under 100</text>
+<text x="140" y="249" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Venom</text>
+<rect x="150" y="237" width="446.6" height="16" rx="3" fill="#1f6fb2"/>
+<text x="590.5833333333333" y="249.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">116.5</text>
+<text x="624" y="249" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">5.9% under 100</text>
+<text x="140" y="275" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Andross Corridor</text>
+<rect x="150" y="263" width="446.2" height="16" rx="3" fill="#1f6fb2"/>
+<text x="590.2" y="275.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">116.4</text>
+<text x="624" y="275" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">5.6% under 100</text>
+<text x="140" y="301" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Meteo</text>
+<rect x="150" y="289" width="454.2" height="16" rx="3" fill="#1f6fb2"/>
+<text x="598.25" y="301.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">118.5</text>
+<text x="624" y="301" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">2.1% under 100</text>
+<text x="140" y="327" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Fichina</text>
+<rect x="150" y="315" width="450.4" height="16" rx="3" fill="#1f6fb2"/>
+<text x="594.4166666666667" y="327.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">117.5</text>
+<text x="624" y="327" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">4.7% under 100</text>
+<text x="140" y="353" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Solar</text>
+<rect x="150" y="341" width="458.5" height="16" rx="3" fill="#1f6fb2"/>
+<text x="602.4666666666667" y="353.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">119.6</text>
+<text x="624" y="353" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">0.4% under 100</text>
+<text x="140" y="379" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Macbeth</text>
+<rect x="150" y="367" width="449.6" height="16" rx="3" fill="#1f6fb2"/>
+<text x="593.65" y="379.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">117.3</text>
+<text x="624" y="379" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">5.2% under 100</text>
+<text x="140" y="405" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Area6</text>
+<rect x="150" y="393" width="459.2" height="16" rx="3" fill="#1f6fb2"/>
+<text x="603.2333333333333" y="405.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">119.8</text>
+<text x="624" y="405" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">0.0% under 100</text>
+<text x="140" y="431" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Venom 2</text>
+<rect x="150" y="419" width="429.0" height="16" rx="3" fill="#1f6fb2"/>
+<text x="572.95" y="431.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">111.9</text>
+<text x="624" y="431" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">16.4% under 100</text>
+<text x="140" y="457" font-size="13" fill="#1f2933" text-anchor="end" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Andross</text>
+<rect x="150" y="445" width="433.5" height="16" rx="3" fill="#1f6fb2"/>
+<text x="577.55" y="457.5" font-size="11.5" fill="#ffffff" text-anchor="end" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">113.1</text>
+<text x="624" y="457" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">14.5% under 100</text>
+<text x="610.0" y="504" font-size="11" fill="#5b6770" text-anchor="middle" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">fps</text>
+</svg>

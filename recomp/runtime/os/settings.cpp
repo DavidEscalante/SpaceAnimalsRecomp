@@ -321,13 +321,13 @@ const char* const kClePerf = R"(
 ; créé seulement au-delà de 5 Go de mémoire libre. staging_pool_mb : réserve de tampons de transit gardés entre deux
 ; chargements, au-delà de 5 Go libres (128 = taille jusqu'à la 1.1.0). deswizzle_threads : fils qui préparent les
 ; textures (auto = la moitié des processeurs, 8 au plus). vertex_buffers_vram : essai, sommets lus depuis la mémoire
-; vidéo (plus rapide dans les scènes chargées, Windows seulement), avec vertex_buffers_vram_mb Mo au plus.
+; vidéo (plus rapide dans les scènes de cinématique, Windows et macOS ; coûte du processeur et garde de la mémoire vidéo), avec vertex_buffers_vram_mb Mo au plus.
 ; Texture transfer to the graphics card and video memory. The defaults suit almost every PC; lowering them helps a PC
 ; short of memory.
 ; staging_arena_mb: staging buffer prepared in advance for loads (auto = 512 MB, off = none, or n MB); only created
 ; with more than 5 GB of free memory. staging_pool_mb: staging buffers kept between loads, above 5 GB free (128 = size
 ; up to 1.1.0). deswizzle_threads: threads that prepare textures (auto = half of the processors, 8 at most).
-; vertex_buffers_vram: test, vertices read from video memory (faster in heavy scenes, Windows only), with
+; vertex_buffers_vram: test, vertices read from video memory (faster in cutscenes and heavy scenes, Windows and macOS; costs processor time and keeps video memory), with
 ; vertex_buffers_vram_mb MB at most.
 staging_arena_mb = auto
 staging_pool_mb = 512

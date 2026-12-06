@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 270" width="760" height="270" role="img" aria-label="Before and after keeping the game constants in video memory">
+<rect width="760" height="270" rx="10" fill="#ffffff"/>
+<text x="24" y="32" font-size="17" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">Game constants in video memory: before and after</text>
+<text x="24" y="52" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Scripted runs on the Radeon RX 6950 XT, 3440×1440. Each chart has its own scale.</text>
+<text x="24" y="92" font-size="14" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">Corneria city: card time per frame</text>
+<text x="24" y="110" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Lower is better (frame budget at 120 fps: 8.3 ms)</text>
+<text x="24" y="146" font-size="13" fill="#1f2933" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Before</text>
+<rect x="24" y="154" width="234.4" height="34" rx="4" fill="#9aa5ad"/>
+<text x="266.375" y="176.0" font-size="14" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">13 to 15 ms</text>
+<text x="24" y="220" font-size="13" fill="#1f2933" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">After</text>
+<rect x="24" y="228" width="75.0" height="34" rx="4" fill="#1f6fb2"/>
+<text x="107.0" y="250.0" font-size="14" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">4.3 to 4.8 ms</text>
+<text x="404" y="92" font-size="14" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">Andross boss: frame rate</text>
+<text x="404" y="110" font-size="12" fill="#5b6770" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Higher is better (3 launches each)</text>
+<text x="404" y="146" font-size="13" fill="#1f2933" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">Before: stuck in all 3</text>
+<rect x="404" y="154" width="63.8" height="34" rx="4" fill="#9aa5ad"/>
+<text x="475.8" y="176.0" font-size="14" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">24 to 29 fps</text>
+<text x="404" y="220" font-size="13" fill="#1f2933" text-anchor="start" font-weight="normal" font-family="-apple-system,Helvetica,Arial,sans-serif">After: all 3</text>
+<rect x="404" y="228" width="264.0" height="34" rx="4" fill="#1f6fb2"/>
+<text x="676.0" y="250.0" font-size="14" fill="#1f2933" text-anchor="start" font-weight="bold" font-family="-apple-system,Helvetica,Arial,sans-serif">120 fps</text>
+</svg>

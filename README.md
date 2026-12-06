@@ -25,17 +25,26 @@ This is not an official release. Whether it goes into the original project is be
 
 ## What you get
 
-- **Up to 120 fps** at the screen's own resolution (3440×1440 tested), with no upscaler.
-- **Ultrawide:** a full-width picture, an optional flight HUD at the screen edges, and a centred loading screen and
-  mission report.
+In short: the game runs natively on an Intel Mac with an AMD card, close to 120 fps in gameplay (cutscenes are less
+even), and plays with a controller, a keyboard or a mouse. You build it yourself from your own copy.
+
+- **Up to 120 fps** at the screen's own resolution (3440×1440 tested), with no upscaler: 116.8 fps on average over
+  127 minutes of normal play, and 115.7 to 118.9 over twelve Challenge maps. Details and charts in
+  [Performance](#performance).
+- **Ultrawide:** a full-width picture, an optional flight HUD at the screen edges, a centred loading screen and mission
+  report, and planets that keep their proportions in the opening scenes.
+- **Upscalers if you want them:** Apple's MetalFX and AMD's FSR 3.1, with a render resolution from 50% to 100%.
 - **Fewer freezes** on new effects: shaders recorded in play are prepared when the game is built, and others are
   compiled in the background.
-- **HDR** (tested on one 400-nit screen), switched on by itself when the screen is in HDR, and optional removal of the cutscene black
-  bars.
+- **Game constants kept in video memory** (new): the Andross boss no longer starts in a slow state, and the Corneria
+  city holds about 100 fps instead of 60 to 70.
+- **HDR** (tested on one 400-nit screen), switched on by itself when the screen is in HDR, and optional removal of the
+  cutscene black bars.
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
   as lines.
 - **An app** in your Applications folder to start the game.
-- The original's **in-game menu** (F1), with volume working on macOS and a visual controls screen.
+- The original's **in-game menu** (F1), with volume working on macOS, a visual controls screen for the gamepad, the
+  keyboard and the mouse, and gamepad shortcuts for changing settings while you fly.
 - **Mouse aiming** (upstream's is Windows only).
 
 ## Tested on
@@ -49,26 +58,40 @@ PlayStation 4 controller.
 
 All figures come from the computer above, at 3440×1440, 100% render scale, a 120 Hz setting and HDR off.
 
-- **Normal play:** levels averaged 109 to 120 fps over 127 minutes (116.8 overall), with 5.9% of seconds under 100 fps
-  and 0.4% under 60, and some freezes, the longest 8.6 s. Cutscenes are less even than gameplay. These sessions predate
-  background shader compiling. Per level and per session, with the raw readings:
-  [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-- **Challenge mode:** 12 maps played unattended (invincible, one-hit bosses) averaged 115.7 to 118.9 fps, except
-  Venom 2 at 109.7, whose slowest parts are cutscenes. No freeze lasted more than half a second; most shaders were
-  already compiled. Macbeth was only measured on its opening.
-- **First time something appears:** its shader has to be compiled. With `async_shaders = true` (the default on macOS), on the first 4 minutes
-  of Sector Y with every shader treated as new (measured once with each setting), time frozen went from 79 s to 13 s
-  and freezes over a second from 18 to 4.
-- **With the shipped shader list:** the same stretch, again with nothing saved by macOS and with the list prepared before
-  entering the level (`async_shaders` off), had 1 s frozen in all and no freeze over 0.2 s, against 79 s without it. One
-  run each. The level was already in the list, so this is the best case.
-- **Game constants in video memory (macOS, on by default):** the game's constants, among them the light tables of the
-  Corneria buildings, are copied into video memory instead of being read by the card from the PC's memory. In scripted
-  runs of the Corneria level the city stretch took the card 4.3 to 4.8 ms per frame instead of 13 to 15 ms (about 100 fps
-  instead of 60 to 70, the game's own processing is the limit now), and the Andross boss ran at 120 fps in 3 of 3 launches
-  instead of staying at 24 to 29 fps in 3 of 3 (HDR too). Eleven other scenes were faster or equal. These were hidden
-  test runs, not play by eye. `RECOMP_UBO_VRAM=0` turns it off. The experimental `vertex_buffers_vram` setting also
-  works on macOS now (off by default: 20 to 35% less card time in cutscenes, but more processor work in the city).
+![Average fps in each level of recorded play](docs/performance/by-level.svg)
+
+| What | Result |
+|---|---|
+| **Normal play** (127 min, 16 levels) | Average 116.8 fps (levels 109 to 120); 5.9% of seconds under 100 fps, 0.4% under 60; the longest freeze was 8.6 s. |
+| **Challenge mode** (12 maps, unattended) | Average 115.7 to 118.9 fps, except Venom 2 at 109.7, whose slowest parts are cutscenes. No freeze over half a second. Macbeth was only measured on its opening. |
+| **A shader seen for the first time** | With `async_shaders = true` (the default on macOS): in the first 4 minutes of Sector Y with every shader treated as new, time frozen went from 79 s to 13 s and freezes over a second from 18 to 4 (measured once with each setting). |
+| **With the shipped shader list** | The same stretch, with the list prepared before entering the level (`async_shaders` off): 1 s frozen in all and no freeze over 0.2 s, against 79 s without it. One run each, on a level already in the list, so this is the best case. |
+
+The normal-play sessions predate both background shader compiling and the video-memory change below, and cutscenes are
+less even than gameplay. Per level and per session, with the raw readings:
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md). The charts are drawn by
+[docs/performance/make_charts.py](docs/performance/make_charts.py).
+
+### Game constants in video memory (macOS, on by default)
+
+The game's constants, among them the light tables of the Corneria buildings, used to be read by the card straight from
+the PC's memory, which is far slower than its own memory. They are now copied into video memory first.
+
+![Card time in Corneria city and Andross frame rate, before and after](docs/performance/video-memory.svg)
+
+- **Corneria level:** the city stretch took the card 4.3 to 4.8 ms per frame instead of 13 to 15 ms, so it plays at about
+  100 fps instead of 60 to 70. The game's own processing is the limit now; the multiplayer Corneria map stays near
+  80 fps for the same reason.
+- **Andross boss:** 120 fps in 3 of 3 launches (HDR too), instead of staying at 24 to 29 fps in 3 of 3.
+- Eleven other scenes were faster or equal. These were hidden, scripted test runs, not play by eye.
+- `RECOMP_UBO_VRAM=0` turns it off, to compare.
+
+### Vertex buffers in video memory (experimental, off by default)
+
+`vertex_buffers_vram = true` does the same for the game's vertex data. It works on macOS now: 20 to 35% less card time in
+cutscenes and about 5 to 8% in heavy gameplay, but more processor work in the city (92 fps against 100 in the Corneria
+city) and about 900 MB of video memory stay in use after a level ends. `vertex_buffers_vram_mb` caps what it may use
+(default 2048). Ten-minute runs did not crash.
 
 ## What you need
 
@@ -143,6 +166,7 @@ for the common ones; those that need a restart of the game are marked "needs res
 | `async_shaders = true` | Compile new shaders in the background | `true` on macOS |
 | `hdr = auto` | HDR picture when the screen is in HDR (`auto`, `true`, `false`); also in the F1 menu | `auto` |
 | `menu_colors = mint` | Colours of the F1 menu (`mint`, `cockpit`); also in the F1 menu | `mint` |
+| `vertex_buffers_vram = true` | Experimental: vertex data in video memory (see [Performance](#vertex-buffers-in-video-memory-experimental-off-by-default)); `vertex_buffers_vram_mb` caps it | `false`, 2048 |
 
 ### The F1 menu
 
@@ -177,10 +201,11 @@ With `aspect_ratio = auto` the game fills the screen. By default the flight HUD 
 console; with `hud_edges = true` its panels, radar, calls for help and boss gauge move out to the edges, and the frame
 rate counter moves to the bottom left. The "Tactical Advice" loading screen and the mission report, which the game lays
 out in 16:9 from the left edge, are always centred. The "Back / Select" bar of the sub-menus goes to the right edge, and
-the flat planet pictures of the title screen and the Corneria intro are widened to fill the picture. The planet cards of the opening scenes are scaled with the wider picture too, so planets keep their
-proportions instead of looking small.
+the flat planet pictures of the title screen and the Corneria intro are widened to fill the picture. The planet cards
+of the opening scenes are scaled with the wider picture too, so planets keep their proportions instead of looking small
+(the planets in the credits are not scaled yet).
 
-### Controls
+### The Controls screen
 
 **F1 → Controls** shows your controller (PlayStation, Xbox or Nintendo, detected or chosen) and lets you remap its
 buttons, shape each stick and set where the triggers register. Each button shows what it does in the game (as on the
@@ -256,7 +281,7 @@ uses what the screen itself reports, or 400 if it reports nothing; otherwise set
 [pull request #52](https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/52) by
 [sKuhLight](https://github.com/sKuhLight).
 
-## Controls
+## Default controls
 
 Controller buttons follow the position on the pad (the Switch's A is the Xbox B, PlayStation circle). These are the
 defaults:
@@ -296,6 +321,8 @@ defaults:
   on the test save (pause menu on Corneria only); co-op and most later screens were not checked.
 - The shader list covers what one Mac has played, with HDR off, including one campaign route and 12 Challenge levels run
   unattended. Other routes, training, multiplayer and probably HDR still compile shaders the first time.
+- The video-memory change was measured in scripted runs; no long play by eye has judged lighting or smoothness with it
+  yet. The multiplayer Corneria map is limited by the game's own processing (about 80 fps).
 - Background shader compiling: how noticeable the late appearance is has not been judged over long play.
 - HDR was tried on one 400-nit screen. The screen is only checked at start: turning HDR on or off in macOS, or moving
   the window to another screen, takes effect at the next start. See-through parts of the menu are blended only
@@ -304,6 +331,8 @@ defaults:
 ## How the port works
 
 - `recomp/launcher/mac/`: compiler wrapper, app script, the Arwing reader, and the patch applied to MoltenVK 1.4.2.
+- `recomp/runtime/os/vk_render.cpp`: the Vulkan renderer, including the copy of game constants (`ubo_vram`) and of vertex
+  data (`vbw_*`) into video memory.
 - `recomp/runtime/os/loading_live.cpp`: the loading screen's line drawing, in Metal.
 - `recomp/launcher/mac/pipelines_seen.bin`: the shader list prepared when the game is built.
 - `recomp/plateforme.py` and `recomp/link.py`: the macOS platform layer and link step.
