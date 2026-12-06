@@ -4332,7 +4332,7 @@ void image_to_general(Image& im) {
     }
 }
 
-Image* get_image(uint64_t texkey);
+Image* get_image(uint64_t texkey, const nvn::Tex* repli = nullptr);
 // Mémoire vidéo utilisée et budget du pilote (VK_EXT_memory_budget), pour le journal périodique
 // Mémoire vidéo dédiée utilisée et budget accordé par Windows (VK_EXT_memory_budget). Faux si le pilote ne le dit pas.
 bool vram_usage(uint64_t* used, uint64_t* budget) {
@@ -4430,7 +4430,9 @@ void dbg_tex_dump(uint32_t tid, uint64_t texkey, Image* im) {
     }
 }
 
-Image* get_image(uint64_t texkey) {
+// repli : l'objet texture tel que le descripteur du jeu l'a inscrit (TexDesc::t), pour refaire une image détruite
+// alors que le jeu a gardé son descripteur (objet texture détruit, image évincée du cache des images sans objet).
+Image* get_image(uint64_t texkey, const nvn::Tex* repli) {
     if (!texkey) return nullptr;
     auto it = g.images.find(texkey);
     if (it != g.images.end()) {
@@ -4447,7 +4449,11 @@ Image* get_image(uint64_t texkey) {
         g.alias.erase(al);   // image détruite entre-temps
     }
     nvn::Tex t;
-    if (!nvn::g_tex.find_key(texkey, &t)) return nullptr;
+    bool sans_objet = false;   // l'objet texture n'existe plus : image refaite d'après le descripteur
+    if (!nvn::g_tex.find_key(texkey, &t)) {
+        if (!repli) return nullptr;
+        t = *repli, sans_objet = true;
+    }
     auto bai = t.addr ? g.by_addr.find(t.addr) : g.by_addr.end();
     if (bai != g.by_addr.end()) {   // même mémoire qu'une image existante ?
         static const bool alias_packaged = getenv("RECOMP_ALIAS_PACKAGED") != nullptr;
@@ -4473,10 +4479,11 @@ Image* get_image(uint64_t texkey) {
                 const uint32_t layers = t.b.target == 8 ? 6u : arr ? (uint32_t)std::max(1, t.b.d) : 1u;
                 if (o.nvnfmt != t.b.format || o.levels != levels || o.layers != layers || o.layout0 != t.b.layout[0]) continue;
                 g.alias[texkey] = okey;
-                ref_image(o);
+                if (!sans_objet) ref_image(o);
                 o.last_use = g.cur_frame;
+                // la permutation de l'objet qui réemploie l'image : celle des vues d'échantillonnage (sample_view)
+                if (!sans_objet) memcpy(o.swz, t.b.swizzle, 4);
                 if (o.initialized && o.src_bytes && mem_valid(t.addr, o.src_bytes) && source_changed(o, t.addr)) {
-                    memcpy(o.swz, t.b.swizzle, 4);
                     o.initialized = false;   // renvoyé au prochain usage (image_to_general)
                     g_lie_evt++;
                     g.tex_reuploads++;
@@ -4504,7 +4511,7 @@ Image* get_image(uint64_t texkey) {
                                    o.nvnfmt, t.b.format, o.w, o.h);
             }
             g.alias[texkey] = okey;
-            ref_image(o);
+            if (!sans_objet) ref_image(o);
             o.last_use = g.cur_frame;
             return &o;
         }
@@ -4601,7 +4608,7 @@ Image* get_image(uint64_t texkey) {
     }
     vkBindImageMemory(g.dev, im.img, im.mem, im.bloc >= 0 ? im.moff : 0);
     im.bytes = mr.size;
-    im.refs = 1;   // l'objet texture qui la crée
+    im.refs = sans_objet ? 0 : 1;   // l'objet texture qui la crée
     im.last_use = g.cur_frame;
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = im.img;
@@ -4613,6 +4620,7 @@ Image* get_image(uint64_t texkey) {
     vkCreateImageView(g.dev, &vi, nullptr, &im.view);
     auto& r = g.images[texkey] = im;
     if (t.addr) g.by_addr[t.addr].push_back(texkey);
+    if (sans_objet) g.unref_bytes += r.bytes, g.unref_q.push_back(texkey);   // comme une image dont l'objet vient d'être détruit
     return &r;
 }
 
@@ -4657,6 +4665,10 @@ VkImageView sample_view(Image& im, uint32_t type, const nvn::ViewInfo* nv = null
         if (nv->flags & 32) mix(nv->ds_mode);
         vkey |= h << 3;
     }
+    // la permutation de l'image (quand la vue n'a pas la sienne) fait partie de la vue : une image réemployée par un objet
+    // à une autre permutation ne doit pas rendre la vue faite pour l'ancienne
+    if (!is_depth(im.fmt) && !(nv && (nv->flags & 16)))
+        vkey ^= ((uint64_t)(im.swz[0] | im.swz[1] << 8 | im.swz[2] << 16 | (uint32_t)im.swz[3] << 24) * 0x9E3779B97F4A7C15ull) << 3;
     auto it = im.views.find(vkey);
     if (it != im.views.end()) return it->second;
     static const VkImageViewType vt[] = {VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_3D,
@@ -4811,7 +4823,7 @@ Image* bind_tex_id(uint32_t tid, uint64_t texpool, const std::vector<std::string
                  have_t ? "present" : "missing");
     }
     if (have_t && tid < TEX_MAX) {
-        Image* im = get_image(td.tex);
+        Image* im = get_image(td.tex, td.t.get());
         dbg_tex("tex", (int)tid, td.tex);
         if (g.dbg) {
             HLOG("vkdbg", "    view flags %u format %u target %u levels %u+%u layers %u+%u swizzle %u %u %u %u; image levels %u "
@@ -6832,12 +6844,104 @@ bool petite_texture(const nvn::GfxState& s) {
     return false;
 }
 
+// Planète des ouvertures (écran titre, film d'ouverture, Corneria) sur un écran plus large que 16:9 : au lieu d'étirer la
+// carte à l'horizontale, elle est agrandie des deux sens du même rapport, autour du point de sa limite où se trouve le
+// centre de l'image : l'horizon y garde sa hauteur, la planète s'étend sur toute la largeur, le bas sort de l'image.
+// Le changement se fait dans les constantes de l'objet (échelle et décalage des positions, banque 4 du shader de
+// sommets), pas dans la fenêtre : une fenêtre dont le bord haut passe au-dessus de l'image fait disparaître le dessin
+// sur cette carte graphique (relevé le 2026-12-06 : même de 10 pixels). Les cartes d'échelle 1 × 1 (étapes du générique)
+// restent telles quelles. Point d'ancrage : milieu du bord haut de la carte, descendu de 0,598 de sa hauteur, la hauteur
+// où la texture de la planète (2048 × 2048) commence au milieu ; vérifié sur les images de référence du film d'ouverture,
+// de Corneria et de l'écran titre (horizon au centre à 2 pixels près, cadre 1720 × 720).
+constexpr float LIMBE_AU_CENTRE = 0.598f;
+float demi_flottant(uint16_t h) {
+    const uint32_t sg = (h >> 15) & 1, e = (h >> 10) & 0x1f, m = h & 0x3ff;
+    float v;
+    if (e == 0) v = std::ldexp((float)m, -24);
+    else if (e == 31) v = m ? NAN : INFINITY;
+    else v = std::ldexp((float)(m | 0x400), (int)e - 25);
+    return sg ? -v : v;
+}
+// Les quatre coins de la carte : position à l'écran (image entière) et position dans l'espace de l'objet (après
+// l'échelle et le décalage de la banque 4), calculées comme le shader de sommets 4805e6b2d8dc2cb9. Rend le nombre de
+// coins, 0 si le dessin n'a pas la forme attendue.
+int coins_carte(const nvn::GfxState& s, const DrawCall& d, uint32_t W, uint32_t H, float* sy, float* pp) {
+    if (d.count == 0 || d.count > 64u || !d.index_addr || s.nattr < 1) return 0;
+    const uint32_t a = s.attribs[0];
+    const uint32_t st = (a >> 10) & 0x1f, off = a >> 15;
+    if (st >= 32 || !s.vb[st].addr || st >= (uint32_t)s.nstream) return 0;
+    const uint32_t stride = s.streams[st][0];
+    const VkFormat f = vertex_format(a & 0x3ff);
+    const bool snorm = f == VK_FORMAT_R16G16B16A16_SNORM;
+    const bool demi = f == VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (!snorm && !demi && f != VK_FORMAT_R32G32B32A32_SFLOAT && f != VK_FORMAT_R32G32B32_SFLOAT) return 0;
+    if (!s.ubo[0][1].addr || s.ubo[0][1].size < 72 * 4 || !s.ubo[0][4].addr || s.ubo[0][4].size < 48 * 4) return 0;
+    const float* c = (const float*)s.ubo[0][1].addr;
+    const float* m = (const float*)s.ubo[0][4].addr;
+    const uint32_t isz = d.index_type == 1 ? 2 : d.index_type == 2 ? 4 : 1;
+    int n = 0;
+    std::set<int64_t> vus;
+    for (uint32_t i = 0; i < d.count && n < 4; i++) {
+        const uint64_t ia = d.index_addr + (uint64_t)(d.first + i) * isz;
+        const uint32_t idx = isz == 2 ? *(const uint16_t*)ia : isz == 4 ? *(const uint32_t*)ia : *(const uint8_t*)ia;
+        const int64_t v = (int64_t)idx + d.base_vertex;
+        if (v < 0 || !vus.insert(v).second) continue;
+        const uint64_t va = s.vb[st].addr + (uint64_t)v * stride + off;
+        float x, y, z;
+        if (snorm) {
+            const int16_t* q = (const int16_t*)va;
+            x = std::max(-1.0f, q[0] / 32767.0f), y = std::max(-1.0f, q[1] / 32767.0f), z = std::max(-1.0f, q[2] / 32767.0f);
+        } else if (demi) {
+            const uint16_t* q = (const uint16_t*)va;
+            x = demi_flottant(q[0]), y = demi_flottant(q[1]), z = demi_flottant(q[2]);
+        } else {
+            const float* q = (const float*)va;
+            x = q[0], y = q[1], z = q[2];
+        }
+        const float px = x * c[12] + c[16], py = y * c[13] + c[17], pz = z * c[14] + c[18];
+        const float wx = px * c[44] + py * c[45] + pz * c[46] + c[47];
+        const float wy = px * c[48] + py * c[49] + pz * c[50] + c[51];
+        const float wz = px * c[52] + py * c[53] + pz * c[54] + c[55];
+        const float cy = wx * m[33] + wy * m[37] + wz * m[41] + m[45];
+        const float cw = wx * m[35] + wy * m[39] + wz * m[43] + m[47];
+        if (!(std::fabs(cw) > 1e-6f)) continue;
+        sy[n] = (float)H + (cy / cw * 0.5f + 0.5f) * -(float)H;   // fenêtre de l'image entière, hauteur négative
+        pp[3 * n] = px, pp[3 * n + 1] = py, pp[3 * n + 2] = pz;
+        n++;
+    }
+    (void)W;
+    return n;
+}
+// Cette carte est-elle la planète d'une ouverture, à agrandir ? Rend le point d'ancrage dans l'espace de l'objet et le
+// rapport d'agrandissement.
+bool planete_ouverture(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint32_t W, uint32_t H,
+                       float* ancre, float* rapport) {
+    if ((uint64_t)W * 900 <= (uint64_t)H * 1616) return false;   // 16:9, ou presque
+    if (label.find("cin_space_planet.") == std::string::npos || !s.ubo[0][2].addr || s.ubo[0][2].size < 8) return false;
+    if (((const float*)s.ubo[0][2].addr)[0] < 1.5f) return false;   // échelle 1 × 1 : étape du générique
+    float sy[4], pp[12];
+    if (coins_carte(s, d, W, H, sy, pp) != 4) return false;
+    int i0 = 0;
+    for (int i = 1; i < 4; i++) if (sy[i] < sy[i0]) i0 = i;
+    int i1 = -1;
+    for (int i = 0; i < 4; i++) if (i != i0 && (i1 < 0 || sy[i] < sy[i1])) i1 = i;
+    int bas[2], nb = 0;
+    for (int i = 0; i < 4; i++) if (i != i0 && i != i1) bas[nb++] = i;
+    for (int a = 0; a < 3; a++) {
+        const float haut = (pp[3 * i0 + a] + pp[3 * i1 + a]) / 2, fond = (pp[3 * bas[0] + a] + pp[3 * bas[1] + a]) / 2;
+        ancre[a] = haut + LIMBE_AU_CENTRE * (fond - haut);
+    }
+    *rapport = (float)W * 9.0f / ((float)H * 16.0f);
+    return true;
+}
+
 // Décors plats des cinématiques sur un écran plus large que 16:9 : la planète, son fond noir et ses voiles sont des
 // cartes en 3D taillées juste pour un cadre 16:9 (écran titre : bord de la planète visible à gauche ; « CORNERIA » :
 // carré noir sur le ciel du niveau). Leur fenêtre est élargie autour du centre, à l'horizontale seulement, du rapport
 // entre l'image et le 16:9 ; la hauteur et le reste de la scène ne changent pas. Le fond noir a aussi une passe de
 // profondeur au programme commun (sans quoi le ciel reste coupé au 16:9) : reconnue à son maillage et à son objet,
-// ceux d'un décor vu à une image précédente. Relevé le 2026-12-04 en 3440×1440.
+// ceux d'un décor vu à une image précédente. Relevé le 2026-12-04 en 3440×1440 ; planète du générique laissée telle
+// quelle le 2026-12-05.
 void elargir_decor_plat(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint32_t W, uint32_t H,
                         VkViewport* vp) {
     if ((uint64_t)W * 900 <= (uint64_t)H * 1616) return;   // 16:9, ou presque
@@ -6849,6 +6953,22 @@ void elargir_decor_plat(const nvn::GfxState& s, const DrawCall& d, const std::st
         return;
     const std::array<uint64_t, 3> objet = {d.index_addr, s.vb[0].addr, s.ubo[0][2].addr};
     if (decor) {
+        // Une planète à l'échelle 1 × 1 de sa carte (étapes du générique) y tient entière : l'élargir ne ferait que la
+        // déformer. Celle des ouvertures (écran titre, Corneria : échelle 1,75 × 1,67) déborde la carte, dont le bord
+        // se voyait : elle reste élargie. Sa passe de profondeur, jamais retenue, reste donc elle aussi en place.
+        if (label.find("cin_space_planet.") != std::string::npos && s.ubo[0][2].addr && s.ubo[0][2].size >= 8) {
+            const float* echelle = (const float*)s.ubo[0][2].addr;
+            if (echelle[0] < 1.01f && echelle[1] < 1.01f) {
+                decors.erase(objet);
+                return;
+            }
+            // planète d'une ouverture : agrandie dans ses constantes (planete_ouverture), la fenêtre ne bouge pas
+            float ancre[3], rapport;
+            if (planete_ouverture(s, d, label, W, H, ancre, &rapport)) {
+                decors.erase(objet);
+                return;
+            }
+        }
         if (decors.size() >= 256) decors.clear();
         decors.insert(objet);
     } else if (!decors.count(objet)) {
@@ -6865,8 +6985,9 @@ void elargir_decor_plat(const nvn::GfxState& s, const DrawCall& d, const std::st
 // en 16:9, qu'elle couvre encore). Elle est recentrée puis agrandie dans les deux sens jusqu'à la largeur de l'image,
 // bord haut en place : les nuages du haut restent, c'est le bas qui sort. Les vaisseaux, le texte et le reste ne bougent
 // pas. Passe de profondeur au programme commun reconnue comme pour les décors ci-dessus. Le soleil, hors champ en 16:9,
-// n'est que le calque de reflets d'objectif : sur les images qui ont ce ciel, il est poussé vers la droite de la marge
-// ajoutée de ce côté, et reste hors champ avec sa lueur au bord. Relevé le 2026-12-04.
+// n'est que le calque de reflets d'objectif : sur les images qui ont ce ciel, il est poussé de la marge ajoutée vers le
+// côté où se trouve le soleil (couchant à droite au début, levant à gauche à la fin), et reste hors champ avec sa lueur
+// au bord. Relevé le 2026-12-04, soleil levant le 2026-12-05.
 void elargir_ciel_generique(const nvn::GfxState& s, const DrawCall& d, const std::string& label, uint32_t W, uint32_t H,
                             uint64_t image, VkViewport* vp) {
     constexpr float kLargeur = 1.889f, kDecalage = -0.051f;   // de la carte, en hauteurs d'image
@@ -6875,7 +6996,16 @@ void elargir_ciel_generique(const nvn::GfxState& s, const DrawCall& d, const std
     static std::set<std::array<uint64_t, 3>> ciels;
     static uint64_t image_du_ciel = ~0ull;
     if (label.find("/shader_graphs/lens_flare.") != std::string::npos) {
-        if (image == image_du_ciel) vp->x += ((float)W - (float)H * 16.0f / 9.0f) / 2;
+        if (image != image_du_ciel) return;
+        const float marge = ((float)W - (float)H * 16.0f / 9.0f) / 2;
+        bool gauche = false;   // côté du soleil : sa position (constantes du calque) projetée par la caméra
+        if (s.ubo[1][3].addr && s.ubo[1][3].size >= 251 * 4 && s.ubo[1][4].addr && s.ubo[1][4].size >= 41 * 4) {
+            const float* p = (const float*)s.ubo[1][3].addr + 248;
+            const float* m = (const float*)s.ubo[1][4].addr;
+            gauche = p[0] * m[32] + p[1] * m[36] + p[2] * m[40] < 0;
+        }
+        vp->width += marge;   // élargi, pas déplacé : le calque couvre toujours toute l'image (pas de bord net)
+        if (gauche) vp->x -= marge;
         return;
     }
     const bool ciel = label.find("/materials/m_env_skybox_sunset_credits.") != std::string::npos;
@@ -6965,7 +7095,7 @@ void dlss_sonde(const nvn::GfxState& s, Image* const* rts, int nrt) {
                 if (it != p.desc.end()) td = it->second, have = true;
             });
         }
-        Image* im = have ? get_image(td.tex) : nullptr;
+        Image* im = have ? get_image(td.tex, td.t.get()) : nullptr;
         if (im) snprintf(b, sizeof b, " %s %ux%u fmt %u (vk %d)", noms[k], im->w, im->h, im->nvnfmt, (int)im->fmt);
         else snprintf(b, sizeof b, " %s ? (handle %llx)", noms[k], (unsigned long long)h);
         l += b;
@@ -7269,7 +7399,7 @@ Image* image_poignee(const nvn::GfxState& s, uint64_t h) {
             if (it != p.desc.end()) td = it->second, have = true;
         });
     }
-    return have ? get_image(td.tex) : nullptr;
+    return have ? get_image(td.tex, td.t.get()) : nullptr;
 }
 
 VkImageMemoryBarrier2 barriere_image(VkImage img, VkImageAspectFlags asp, VkPipelineStageFlags2 ss, VkAccessFlags2 sa,
@@ -8995,6 +9125,20 @@ void draw_verrouille(const DrawCall& d, DrawTimer& dtm) {
                 // dans le mauvais tampon : positions nulles, aucune géométrie)
                 auto& u = s.ubo[nvst][bank - 3];
                 if (!(nvst == 1 && bank == 6 && banque_textures(u.addr, u.size, &bi))) bank_from_guest(u.addr, u.size, &bi);
+                // planète d'une ouverture : copie des constantes de l'objet, échelle et décalage agrandis autour de l'ancre
+                float ancre[3], rapport;
+                if (nvst == 0 && bank == 4 && u.size >= 72 * 4 && u.size <= 0x10000 &&
+                    planete_ouverture(s, d, prog.label, W, H, ancre, &rapport)) {
+                    const float* c0 = (const float*)u.addr;
+                    const uint64_t off = ring_take(u.size);
+                    float* f = (float*)(g.ringptr + off);
+                    memcpy(f, c0, u.size);
+                    for (int a = 0; a < 3; a++) {
+                        f[12 + a] = c0[12 + a] * rapport;
+                        f[16 + a] = c0[16 + a] * rapport + (1.0f - rapport) * ancre[a];
+                    }
+                    bi = {g.ring, off, u.size};
+                }
                 if (g.dbg && g.dbg_dump && nvst == 1 && mem_valid(u.addr, 96)) {   // RECOMP_DBG_TEX_DUMP : constantes
                     const uint32_t* w = (const uint32_t*)u.addr;
                     char b[320];

@@ -329,6 +329,10 @@ NVN(nvnTexturePoolRegisterTexture) {   // (pool, id, texture, view)
     TexDesc d;
     d.tex = obj_key(A(2));
     d.tex_addr = A(2);
+    {
+        Tex tt;
+        if (g_tex.find(A(2), &tt)) d.t = std::make_shared<const Tex>(std::move(tt));
+    }
     ViewInfo v;
     if (A(3) && g_view.find(A(3), &v)) d.view = v;
     auto& p = g_texpool[A(0)];

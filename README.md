@@ -170,7 +170,8 @@ With `aspect_ratio = auto` the game fills the screen. By default the flight HUD 
 console; with `hud_edges = true` its panels, radar, calls for help and boss gauge move out to the edges, and the frame
 rate counter moves to the bottom left. The "Tactical Advice" loading screen and the mission report, which the game lays
 out in 16:9 from the left edge, are always centred. The "Back / Select" bar of the sub-menus goes to the right edge, and
-the flat planet pictures of the title screen and the Corneria intro are widened to fill the picture.
+the flat planet pictures of the title screen and the Corneria intro are widened to fill the picture. The planet cards of the opening scenes are scaled with the wider picture too, so planets keep their
+proportions instead of looking small.
 
 ### Controls
 
@@ -178,6 +179,9 @@ the flat planet pictures of the title screen and the Corneria intro are widened 
 buttons, shape each stick and set where the triggers register. Each button shows what it does in the game (as on the
 game's own Controls screen, for the Arwing) beside the Switch button it sends, and the line below gives the details
 of the highlighted one.
+
+Under **Keys · Mouse** the same screen draws your **keyboard** (every bound key lit and named by what it does, with the
+default Shift / Space of the mouse steering mode) and your **mouse** (each button and wheel direction labelled).
 
 The game's own button prompts show what you are using, and switch as you go: after a key or a click, the **keys and
 mouse buttons** that do each action; after a gamepad button or a clear stick push, **your** PlayStation or Xbox buttons

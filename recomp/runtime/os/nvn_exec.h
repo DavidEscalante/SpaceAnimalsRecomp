@@ -62,6 +62,10 @@ struct ViewInfo {
 struct TexDesc {
     uint64_t tex = 0, tex_addr = 0;   // clé de l'objet texture, adresse de l'objet
     ViewInfo view;
+    // L'objet texture tel qu'il était à l'inscription. Le jeu détruit ses objets texture mais garde leur descripteur (sur
+    // la console un descripteur ne contient que l'adresse) : si l'image du GPU a été détruite entre-temps, c'est de quoi
+    // la refaire (get_image), au lieu de laisser la case montrer une vue détruite.
+    std::shared_ptr<const Tex> t;
 };
 struct TexPool {
     uint64_t mempool = 0, offset = 0;
