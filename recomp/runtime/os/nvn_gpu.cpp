@@ -157,7 +157,13 @@ void run_item(Item& it) {
             a_l_heure = !g_last_vb || vb == g_last_vb + per;
             g_last_vb = vb;
             g_disp.push_back(vb);
+            // L'image est désormais comptée dans g_disp : elle quitte g_presents ici, pas après run_item. Sinon,
+            // pendant l'attente du vblank virtuel ci-dessous (jusqu'à une période), elle comptait deux fois dans
+            // gpu_acquire_wait : avec 2 images en vol, le jeu ne pouvait plus commencer la suivante avant ce vblank,
+            // et une image prête juste après un vblank faisait durer la suivante deux périodes (Meteo à 165 Hz).
+            g_presents--;
         }
+        g_idle_cv.notify_all();
         {
             // Cadence régulière (recomp.ini : frame_pacing, issue n° 41). L'image n'est montrée à l'écran réel qu'à
             // l'instant de son vblank virtuel, comme dans la file d'affichage de la console, au lieu de l'être dès
@@ -225,8 +231,7 @@ void gpu_thread() {
         }
         {
             std::lock_guard<std::mutex> lk(g_q_lk);
-            if (it.k == Item::Present) g_presents--;
-            g_busy = false;
+            g_busy = false;   // (une présentation a déjà quitté g_presents dans run_item)
             g_idle_cv.notify_all();
         }
     }
