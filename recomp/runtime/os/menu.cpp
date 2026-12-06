@@ -245,6 +245,19 @@ const Texte TEXTES[] = {
     {"sec_2_aide", "Point d'appui des gâchettes.", "Where the triggers register a press."},
     {"sec_3_aide", "Les vibrations de la manette.", "The controller's rumble."},
     {"sec_4_aide", "Le jeu au clavier et à la souris.", "Playing with the keyboard and mouse."},
+    {"kb_titre", "Clavier", "Keyboard"},
+    {"kb_souris", "Souris", "Mouse"},
+    {"kb_m0", "Clic gauche", "Left click"},
+    {"kb_m1", "Clic droit", "Right click"},
+    {"kb_m2", "Clic molette", "Wheel click"},
+    {"kb_m3", "Bouton arrière", "Back button"},
+    {"kb_m4", "Bouton avant", "Forward button"},
+    {"kb_m5", "Molette haut", "Wheel up"},
+    {"kb_m6", "Molette bas", "Wheel down"},
+    {"kb_pilote", "Le mouvement de la souris pousse le stick gauche : il pilote.", "Moving the mouse pushes the left stick: it steers."},
+    {"kb_vise", "Le mouvement de la souris vise (souris du jeu).", "Moving the mouse aims (the game's own mouse)."},
+    {"kb_non", "Souris désactivée : réglez « Souris » ci-dessous.", "Mouse off: change \u201cMouse\u201d below."},
+    {"kb_autres", "Autres touches réglées :", "Other keys set:"},
     {"cote_g", "Gauche", "Left"},
     {"cote_d", "Droit", "Right"},
     {"stick_g", "STICK GAUCHE", "LEFT STICK"},
@@ -324,6 +337,7 @@ const Texte TEXTES[] = {
     {"act_0", "Tir", "Shoot"},
     {"act_1", "Frein", "Brake"},
     {"act_2", "Accélérer", "Boost"},
+    {"act_2_k", "Accél.", "Boost"},   // sur une touche du dessin du clavier (place comptée)
     {"act_3", "Bombe", "Bomb"},
     {"act_4", "Incliner G", "Tilt left"},
     {"act_5", "Incliner D", "Tilt right"},
@@ -2089,6 +2103,83 @@ controls::Sticks sticks_vus(int point_choisi) {
     d.entree_sortie = T("entree_sortie");
     return d;
 }
+// Le clavier et la souris dessinés : chaque touche réglée avec ce que le jeu en fait. Les noms viennent du clavier du joueur.
+std::string nom_court(int action) {
+    static const char* const courts[] = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+", "−", "L3", "R3"};
+    if (action < 12) return courts[action];
+    if (action < 16) return "Pad";
+    if (action < 20) return "LS";
+    if (action < 24) return "RS";
+    return action == 24 || action == 26 ? "SL" : "SR";
+}
+controls::ClavierSouris clavier_vu() {
+    controls::ClavierSouris d;
+    const Settings& s = settings();
+    d.titre_clavier = T("kb_titre"), d.titre_souris = T("kb_souris");
+    for (int code : controls::touches_du_dessin()) d.noms.push_back({code, hote::nom_touche(code)});
+    auto dessinee = [&](int code) {
+        for (const auto& n : d.noms)
+            if (n.first == code) return true;
+        return false;
+    };
+    auto entree = [&](int i) {
+        controls::ClavierSouris::Entree e;
+        e.action = nom_action(i, "_k");
+        if (e.action.empty()) e.action = nom_action(i);
+        e.pad = nom_court(i);
+        if (i >= 12 && i < 24) {
+            const int d4[4] = {2, 3, 0, 1};   // haut, bas, gauche, droite
+            e.direction = d4[(i - 12) % 4];
+            e.groupe = i < 16 ? 1 : i < 20 ? 2 : 3;
+        }
+        return e;
+    };
+    std::string autres;
+    for (int i = 0; i < Settings::K_NB; i++) {
+        const int code = s.keys[i] & 0xFFFF;
+        if (!code) continue;
+        if (!dessinee(code)) {
+            autres += (autres.empty() ? "" : "  ·  ") + nom_combinaison(s.keys[i]) + " = " + nom_bouton(i);
+            continue;
+        }
+        controls::ClavierSouris::Touche* t = nullptr;
+        for (auto& x : d.touches)
+            if (x.code == code) t = &x;
+        if (!t) d.touches.push_back({code, {}}), t = &d.touches.back();
+        t->fait.push_back(entree(i));
+        if (s.keys[i] & Settings::MODIF_CTRL) t->fait.back().modif += "Ctrl+";
+        if (s.keys[i] & Settings::MODIF_SHIFT) t->fait.back().modif += g_fr ? "Maj+" : "Shift+";
+        if (s.keys[i] & Settings::MODIF_ALT) t->fait.back().modif += "Alt+";
+    }
+    if (!autres.empty()) d.autres = std::string(T("kb_autres")) + "  " + autres;
+    const int mode = g_c.souris;
+    d.souris_active = mode != 0;
+    const int8_t* m = mode == 2 ? s.mouse_buttons : s.steer_buttons;
+    for (int i = 0; i < Settings::M_NB; i++) {
+        d.souris[i].nom = T(("kb_m" + std::to_string(i)).c_str());
+        if (m[i] < 0) continue;
+        d.souris[i].pad = nom_court(m[i]);
+        const std::string act = nom_action(m[i]);
+        d.souris[i].action = act.empty() ? d.souris[i].pad : act;
+    }
+    d.mouvement = T(mode == 1 ? "kb_pilote" : mode == 2 ? "kb_vise" : "kb_non");
+    // piloter : Maj gauche et Espace accélèrent et freinent quand aucune action ne les a
+    if (mode == 1) {
+        auto libre = [&](int code) {
+            for (int i = 0; i < Settings::K_NB; i++)
+                if ((int)(s.keys[i] & 0xFFFF) == code) return false;
+            return true;
+        };
+        const std::pair<int, int> imp[2] = {{0x2A, Settings::K_X}, {0x39, Settings::K_B}};
+        for (const auto& p : imp) {
+            if (!libre(p.first)) continue;
+            auto e = entree(p.second);
+            e.implicite = true;
+            d.touches.push_back({p.first, {e}});
+        }
+    }
+    return d;
+}
 controls::Gachettes gachettes_vues(int choisie) {
     controls::Gachettes d;
     const Brut b = brut();
@@ -2397,10 +2488,12 @@ void dessiner_menu(ui::Ctx& c) {
             const std::vector<int> lv = lignes_de(V_CONTROLES);
             sel = std::clamp(sel, 0, std::max(0, (int)lv.size() - 1));
             // sticks et gâchettes : le tracé en haut, les lignes en bas
-            const bool trace = g_section == SEC_STICKS || g_section == SEC_GACHETTES;
+            const bool trace = g_section == SEC_STICKS || g_section == SEC_GACHETTES || g_section == SEC_CLAVIER;
             const float y_lignes = trace ? y1 - (int)lv.size() * h_ligne - 6 * s : y + 10 * s;
             if (g_section == SEC_STICKS)
                 controls::dessiner_sticks(c, ImVec2(x1 + trait, y), ImVec2(b.x - trait, y_lignes), sticks_vus(-1), g_zones);
+            if (g_section == SEC_CLAVIER)
+                controls::dessiner_clavier_souris(c, ImVec2(x1 + trait, y), ImVec2(b.x - trait, y_lignes), clavier_vu());
             if (g_section == SEC_GACHETTES)
                 controls::dessiner_gachettes(c, ImVec2(x1 + trait, y), ImVec2(b.x - trait, y_lignes),
                                              gachettes_vues(g_dans && sel < 2 ? sel : -1));

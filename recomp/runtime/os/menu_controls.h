@@ -80,6 +80,37 @@ struct Gachettes {
 };
 void dessiner_gachettes(ui::Ctx& c, ImVec2 a, ImVec2 b, const Gachettes& d);
 
+
+// Page « clavier · souris » : un clavier dessiné avec, sur chaque touche réglée, ce qu'elle fait dans le jeu, et une
+// souris dessinée avec ce que fait chacune de ses entrées
+struct ClavierSouris {
+    struct Entree {              // ce qu'une touche fait
+        std::string action;      // ce que le jeu en fait (« Tir »), vide : il n'en annonce rien
+        std::string pad;         // nom court du bouton de la Switch (« A », « ZL », « SL »)
+        int direction = -1;      // pour une croix ou un stick : 0 gauche, 1 droite, 2 haut, 3 bas ; -1 : un bouton
+        int groupe = 0;          // 0 bouton, 1 croix, 2 stick gauche, 3 stick droit
+        std::string modif;       // modificateurs demandés (« Maj+ »), vide : aucun
+        bool implicite = false;  // faite sans être réglée (mode piloter : Maj gauche et Espace)
+    };
+    struct Touche {
+        int code = 0;            // scancode (0xE0xx : touche étendue)
+        std::vector<Entree> fait;
+    };
+    struct Souris {
+        std::string nom;         // « Clic gauche »
+        std::string action;      // ce que le jeu en fait, ou le bouton de la Switch s'il n'en annonce rien ; vide : rien
+        std::string pad;         // nom court du bouton de la Switch, vide : aucun
+    };
+    std::vector<Touche> touches;         // les touches réglées (une par code)
+    std::vector<std::pair<int, std::string>> noms;   // nom de chaque touche du dessin, dans le clavier du joueur
+    Souris souris[7];            // gauche, droit, milieu, arrière, avant, molette haut, molette bas
+    bool souris_active = false;
+    std::string titre_clavier, titre_souris, mouvement, autres;
+};
+// les touches du dessin (pour que menu.cpp en donne les noms)
+std::vector<int> touches_du_dessin();
+void dessiner_clavier_souris(ui::Ctx& c, ImVec2 a, ImVec2 b, const ClavierSouris& d);
+
 }  // namespace controls
 }  // namespace menu
 }  // namespace hos

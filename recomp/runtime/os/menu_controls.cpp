@@ -588,6 +588,259 @@ void dessiner_disposition(Ctx& c, ImVec2 a, ImVec2 b, const Disposition& d, std:
     }
 }
 
+
+// ---------------------------------------------------------------- clavier · souris
+namespace {
+
+struct Cap {
+    int code;
+    float w;
+};
+// le clavier par rangées, en largeurs de touche (QWERTY par position : les noms viennent du clavier du joueur)
+constexpr Cap kRangee0[] = {{0x29, 1}, {0x02, 1}, {0x03, 1}, {0x04, 1}, {0x05, 1}, {0x06, 1}, {0x07, 1}, {0x08, 1},
+                            {0x09, 1}, {0x0A, 1}, {0x0B, 1}, {0x0C, 1}, {0x0D, 1}, {0x0E, 2}};
+constexpr Cap kRangee1[] = {{0x0F, 1.5f}, {0x10, 1}, {0x11, 1}, {0x12, 1}, {0x13, 1}, {0x14, 1}, {0x15, 1}, {0x16, 1},
+                            {0x17, 1},    {0x18, 1}, {0x19, 1}, {0x1A, 1}, {0x1B, 1}, {0x2B, 1.5f}};
+constexpr Cap kRangee2[] = {{0x3A, 1.75f}, {0x1E, 1}, {0x1F, 1}, {0x20, 1}, {0x21, 1}, {0x22, 1}, {0x23, 1},
+                            {0x24, 1},     {0x25, 1}, {0x26, 1}, {0x27, 1}, {0x28, 1}, {0x1C, 2.25f}};
+constexpr Cap kRangee3[] = {{0x2A, 2.25f}, {0x2C, 1}, {0x2D, 1}, {0x2E, 1}, {0x2F, 1}, {0x30, 1}, {0x31, 1},
+                            {0x32, 1},     {0x33, 1}, {0x34, 1}, {0x35, 1}, {0x36, 2.75f}};
+constexpr Cap kRangee4[] = {{0x1D, 1.5f}, {0x38, 1.5f}, {0x39, 9}, {0xE038, 1.5f}, {0xE01D, 1.5f}};
+// flèches : x en largeurs de touche depuis la gauche, rangée
+struct Fleche {
+    int code;
+    float x;
+    int rangee;
+};
+constexpr Fleche kFleches[] = {{0xE048, 16.5f, 3}, {0xE04B, 15.5f, 4}, {0xE050, 16.5f, 4}, {0xE04D, 17.5f, 4}};
+constexpr float kLargeur = 18.5f, kRangees = 5;
+
+void chaque_touche(void (*f)(void*, int, ImVec2, ImVec2, float), void* ctx, ImVec2 o, float u) {
+    const Cap* const rangs[5] = {kRangee0, kRangee1, kRangee2, kRangee3, kRangee4};
+    const int nb[5] = {(int)(sizeof kRangee0 / sizeof(Cap)), (int)(sizeof kRangee1 / sizeof(Cap)),
+                       (int)(sizeof kRangee2 / sizeof(Cap)), (int)(sizeof kRangee3 / sizeof(Cap)),
+                       (int)(sizeof kRangee4 / sizeof(Cap))};
+    for (int r = 0; r < 5; r++) {
+        float x = 0;
+        for (int i = 0; i < nb[r]; i++) {
+            const Cap& k = rangs[r][i];
+            f(ctx, k.code, ImVec2(o.x + x * u, o.y + r * u), ImVec2(o.x + (x + k.w) * u, o.y + (r + 1) * u), k.w);
+            x += k.w;
+        }
+    }
+    for (const Fleche& k : kFleches)
+        f(ctx, k.code, ImVec2(o.x + k.x * u, o.y + k.rangee * u), ImVec2(o.x + (k.x + 1) * u, o.y + (k.rangee + 1) * u), 1);
+}
+
+// un texte sur une ou deux lignes (coupé au premier espace) centré dans une touche
+void texte_de_touche(Ctx& c, ImFont* font, float px, float min_px, ImVec2 a, ImVec2 b, float y_haut, ImU32 col, const std::string& t) {
+    const float s = c.s, place = b.x - a.x - 6 * s, cx = (a.x + b.x) * 0.5f;
+    const size_t sp = t.find(' ');
+    const float h = b.y - y_haut;
+    if (taille_de(font, px, t.c_str()).x <= place || sp == std::string::npos) {
+        const float p = taille_qui_tient(font, px, min_px, 0.5f * s, place, t.c_str());
+        texte_milieu_centre(c, font, p, cx, y_haut + h * 0.5f, col, t.c_str());
+        return;
+    }
+    const std::string l1 = t.substr(0, sp), l2 = t.substr(sp + 1);
+    const float p = std::min({taille_qui_tient(font, px, min_px, 0.5f * s, place, l1.c_str()),
+                              taille_qui_tient(font, px, min_px, 0.5f * s, place, l2.c_str()), h / 2.5f});
+    texte_milieu_centre(c, font, p, cx, y_haut + h * 0.5f - p * 0.58f, col, l1.c_str());
+    texte_milieu_centre(c, font, p, cx, y_haut + h * 0.5f + p * 0.58f, col, l2.c_str());
+}
+
+struct DessinTouche {
+    Ctx* c;
+    const ClavierSouris* d;
+    float u;
+    std::vector<int> vues;   // codes dessinés
+};
+
+void une_touche(void* p, int code, ImVec2 a, ImVec2 b, float) {
+    DessinTouche& t = *(DessinTouche*)p;
+    Ctx& c = *t.c;
+    const float s = c.s, th = std::max(1.0f, s), g = t.u * 0.05f;
+    a += ImVec2(g, g), b -= ImVec2(g, g);
+    t.vues.push_back(code);
+    const ClavierSouris::Touche* k = nullptr;
+    for (const auto& x : t.d->touches)
+        if (x.code == code) k = &x;
+    std::string nom;
+    for (const auto& n : t.d->noms)
+        if (n.first == code) nom = n.second;
+    const float r = t.u * 0.12f;
+    if (!k || k->fait.empty()) {
+        c.d->AddRectFilled(a, b, alpha(kVertFonce, 0.10f), r);
+        c.d->AddRect(a, b, alpha(kVertFonce, 0.45f), r, 0, th);
+        const float place = b.x - a.x - 6 * s;
+        const float px = taille_qui_tient(c.f.texte, t.u * 0.36f, 7 * s, 0.5f * s, place, nom.c_str());
+        texte_milieu_centre(c, c.f.texte, px, (a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, kEteint, nom.c_str());
+        return;
+    }
+    bool bouton = false;
+    for (const auto& e : k->fait) bouton |= e.groupe == 0;
+    // les touches qui font un bouton de la Switch sont pleines, celles qui dirigent (stick, croix) sont cernées
+    if (bouton) c.d->AddRectFilled(a, b, kVert, r);
+    else {
+        c.d->AddRectFilled(a, b, opacite(kVert, 46), r);
+        c.d->AddRect(a, b, kVert, r, 0, 2 * th);
+    }
+    const ImU32 encre = bouton ? kEncre : kVertPale;
+    // son nom en petit, en haut à gauche
+    const float npx = std::min(t.u * 0.26f, 9 * s);
+    const std::string pre = k->fait[0].modif + nom;
+    const float npx2 = taille_qui_tient(c.f.code, npx, 5 * s, 0.5f * s, b.x - a.x - 6 * s, pre.c_str());
+    texte(c, c.f.code, npx2, ImVec2(a.x + 4 * s, a.y + 2 * s), alpha(encre, 0.75f), pre.c_str());
+    const float y0 = a.y + npx + 2 * s;
+    const auto& e = k->fait[0];
+    std::string txt;
+    if (e.groupe == 0) txt = e.action.empty() ? e.pad : e.action;
+    else txt = e.pad;
+    if (k->fait.size() > 1) txt += " +";
+    if (e.groupe != 0 && e.direction >= 0) {   // une flèche et le stick ou la croix
+        const float tri = t.u * 0.30f, place = b.x - a.x - tri - 10 * s;
+        const float px = taille_qui_tient(c.f.gras, std::min(t.u * 0.34f, 13 * s), 6 * s, 0.5f * s, place, txt.c_str());
+        const float lg = tri + 3 * s + taille_de(c.f.gras, px, txt.c_str()).x, x0 = (a.x + b.x - lg) * 0.5f;
+        const float ym = y0 + (b.y - y0) * 0.5f;
+        triangle(c, ImVec2(x0 + tri * 0.5f, ym), tri, e.direction, encre);
+        texte_milieu(c, c.f.gras, px, x0 + tri + 3 * s, ym, encre, txt.c_str());
+    } else {
+        texte_de_touche(c, c.f.gras, std::min(t.u * 0.40f, 15 * s), 7 * s, a, b, y0, encre, txt);
+    }
+    if (e.implicite) c.d->AddRect(a + ImVec2(2 * s, 2 * s), b - ImVec2(2 * s, 2 * s), alpha(encre, 0.5f), r, 0, th);
+}
+
+// la souris : son corps, ses parties allumées, des repères à gauche et à droite
+void dessiner_souris(Ctx& c, ImVec2 a, ImVec2 b, const ClavierSouris& d) {
+    const float s = c.s, t = std::max(1.0f, s);
+    const float w = b.x - a.x, haut = b.y - a.y;
+    const float hm = std::min(haut - 96 * s, 128 * s);
+    const float wm = hm * 0.62f;
+    const ImVec2 m((a.x + b.x) * 0.5f, a.y + 36 * s + (haut - 70 * s - hm) * 0.5f);
+    const ImVec2 ma(m.x - wm * 0.5f, m.y), mb(m.x + wm * 0.5f, m.y + hm);
+    const float r = wm * 0.45f;
+    auto allume = [&](int i) { return d.souris_active && !d.souris[i].pad.empty(); };
+    const ImU32 trait = alpha(kVertFonce, 0.8f);
+    // corps
+    c.d->AddRectFilled(ma, mb, alpha(kVertFonce, 0.12f), r, ImDrawFlags_RoundCornersTop | ImDrawFlags_RoundCornersBottom);
+    // gauche et droit : la moitié haute, de part et d'autre de la fente
+    const float yb = ma.y + hm * 0.42f;
+    const ImVec2 gl_a(ma.x, ma.y), gl_b(m.x - 3 * s, yb), dr_a(m.x + 3 * s, ma.y), dr_b(mb.x, yb);
+    c.d->AddRectFilled(gl_a, gl_b, allume(0) ? kVert : alpha(kVertFonce, 0.18f), r, ImDrawFlags_RoundCornersTopLeft);
+    c.d->AddRectFilled(dr_a, dr_b, allume(1) ? kVert : alpha(kVertFonce, 0.18f), r, ImDrawFlags_RoundCornersTopRight);
+    c.d->AddRect(ma, mb, trait, r, 0, 2 * t);
+    c.d->AddLine(ImVec2(ma.x, yb), ImVec2(mb.x, yb), trait, t);
+    // molette : trois zones superposées (haut, clic, bas)
+    const float mw = wm * 0.13f, mh = hm * 0.23f, my = ma.y + hm * 0.07f;
+    const float hz = mh / 3;
+    for (int k = 0; k < 3; k++) {
+        const int i = k == 0 ? 5 : k == 1 ? 2 : 6;
+        const ImVec2 za(m.x - mw, my + k * hz), zb(m.x + mw, my + (k + 1) * hz);
+        c.d->AddRectFilled(za, zb, allume(i) ? kVert : alpha(kVertFonce, 0.35f), mw * 0.5f);
+    }
+    c.d->AddRect(ImVec2(m.x - mw, my), ImVec2(m.x + mw, my + mh), trait, mw * 0.5f, 0, t);
+    // boutons du côté : arrière (en bas) et avant (en haut), sur le bord gauche
+    const float sw = wm * 0.10f, sh = hm * 0.11f;
+    const ImVec2 av_a(ma.x - sw * 0.6f, ma.y + hm * 0.50f), av_b(ma.x + sw * 0.5f, av_a.y + sh);
+    const ImVec2 ar_a(ma.x - sw * 0.6f, ma.y + hm * 0.65f), ar_b(ma.x + sw * 0.5f, ar_a.y + sh);
+    c.d->AddRectFilled(av_a, av_b, allume(4) ? kVert : alpha(kVertFonce, 0.35f), 2 * s);
+    c.d->AddRectFilled(ar_a, ar_b, allume(3) ? kVert : alpha(kVertFonce, 0.35f), 2 * s);
+    c.d->AddRect(av_a, av_b, trait, 2 * s, 0, t);
+    c.d->AddRect(ar_a, ar_b, trait, 2 * s, 0, t);
+
+    // les repères : à gauche gauche, avant, arrière ; à droite droit, molette haut, clic, molette bas
+    struct Rep {
+        int i;
+        ImVec2 de;
+        bool gauche;
+    };
+    const Rep reps[7] = {{0, ImVec2(gl_a.x + wm * 0.12f, ma.y + hm * 0.14f), true},
+                         {4, ImVec2(av_a.x, (av_a.y + av_b.y) * 0.5f), true},
+                         {3, ImVec2(ar_a.x, (ar_a.y + ar_b.y) * 0.5f), true},
+                         {1, ImVec2(dr_b.x - wm * 0.12f, ma.y + hm * 0.14f), false},
+                         {5, ImVec2(m.x + mw, my + hz * 0.5f), false},
+                         {2, ImVec2(m.x + mw, my + hz * 1.5f), false},
+                         {6, ImVec2(m.x + mw, my + hz * 2.5f), false}};
+    const float lh = 40 * s, bas = b.y - 34 * s;
+    int ng = 0, nd = 0;
+    for (const Rep& p : reps) (p.gauche ? ng : nd)++;
+    int kg = 0, kd = 0;
+    const float h_g = std::min(lh, (bas - (a.y + 36 * s)) / std::max(1, ng)), h_d = std::min(lh, (bas - (a.y + 36 * s)) / std::max(1, nd));
+    const float y_g = a.y + 36 * s + (bas - (a.y + 36 * s) - h_g * ng) * 0.5f;
+    const float y_d = a.y + 36 * s + (bas - (a.y + 36 * s) - h_d * nd) * 0.5f;
+    for (const Rep& p : reps) {
+        const auto& so = d.souris[p.i];
+        const bool g = p.gauche;
+        const float hh = g ? h_g : h_d;
+        const float y = (g ? y_g + kg++ * hh : y_d + kd++ * hh) + hh * 0.5f;
+        const float xl = g ? a.x + 10 * s : b.x - 10 * s;           // bord du texte
+        const float xc = g ? ma.x - wm * 0.16f : mb.x + wm * 0.16f;     // où le trait finit côté texte
+        const ImU32 col = allume(p.i) ? kVert : alpha(kVertFonce, 0.5f);
+        // trait : de la partie au coude, puis au texte
+        const ImVec2 coude(xc, y);
+        c.d->AddLine(p.de, coude, col, t);
+        c.d->AddLine(coude, ImVec2(g ? xc - 10 * s : xc + 10 * s, y), col, t);
+        c.d->AddCircleFilled(p.de, 2.5f * s, col);
+        const float xt = g ? xc - 14 * s : xc + 14 * s;
+        const float place = g ? xt - xl : xl - xt;
+        const std::string tx = so.action.empty() ? (d.souris_active ? "—" : "") : so.action;
+        const float p1 = taille_qui_tient(c.f.gras, 14 * s, 8 * s, 0.5f * s, place, tx.c_str());
+        const float p2 = taille_qui_tient(c.f.texte, 10 * s, 7 * s, 0.5f * s, place, so.nom.c_str());
+        const ImU32 c1 = allume(p.i) ? kBlanc : kEteint, c2 = kGris;
+        if (g) {
+            texte_milieu_droite(c, c.f.gras, p1, xt, y - 7 * s, c1, tx.c_str());
+            texte_milieu_droite(c, c.f.texte, p2, xt, y + 8 * s, c2, so.nom.c_str());
+        } else {
+            texte_milieu(c, c.f.gras, p1, xt, y - 7 * s, c1, tx.c_str());
+            texte_milieu(c, c.f.texte, p2, xt, y + 8 * s, c2, so.nom.c_str());
+        }
+    }
+}
+
+}  // namespace
+
+std::vector<int> touches_du_dessin() {
+    DessinTouche t{nullptr, nullptr, 1, {}};
+    std::vector<int> v;
+    const Cap* const rangs[5] = {kRangee0, kRangee1, kRangee2, kRangee3, kRangee4};
+    const int nb[5] = {(int)(sizeof kRangee0 / sizeof(Cap)), (int)(sizeof kRangee1 / sizeof(Cap)),
+                       (int)(sizeof kRangee2 / sizeof(Cap)), (int)(sizeof kRangee3 / sizeof(Cap)),
+                       (int)(sizeof kRangee4 / sizeof(Cap))};
+    for (int r = 0; r < 5; r++)
+        for (int i = 0; i < nb[r]; i++) v.push_back(rangs[r][i].code);
+    for (const Fleche& f : kFleches) v.push_back(f.code);
+    return v;
+}
+
+void dessiner_clavier_souris(Ctx& c, ImVec2 a, ImVec2 b, const ClavierSouris& d) {
+    const float s = c.s;
+    const float marge = 10 * s, w = b.x - a.x;
+    // le clavier à gauche, la souris à droite quand la page est assez large ; sinon la souris seule sous le clavier est
+    // trop haute : on garde la rangée
+    const float part = std::clamp(w * 0.34f, 260 * s, 440 * s);
+    const ImVec2 ka(a.x + marge, a.y + 10 * s), kb(b.x - part - marge * 0.5f, b.y - 6 * s);
+    const ImVec2 sa(kb.x + marge, ka.y), sb(b.x - marge, kb.y);
+    cadre(c, ka, kb, "KB.05", d.titre_clavier, true);
+    cadre(c, sa, sb, "MS.05", d.titre_souris, true);
+    // le clavier
+    const float ix = 16 * s, haut_titre = 34 * s, bas_notes = d.autres.empty() ? 12 * s : 30 * s;
+    const float lw = kb.x - ka.x - 2 * ix, lh = kb.y - ka.y - haut_titre - bas_notes;
+    const float u = std::floor(std::min(lw / kLargeur, lh / kRangees));
+    const ImVec2 o(ka.x + ix + std::floor((lw - u * kLargeur) * 0.5f), ka.y + haut_titre + std::floor((lh - u * kRangees) * 0.5f));
+    DessinTouche t{&c, &d, u, {}};
+    chaque_touche(une_touche, &t, o, u);
+    // les touches réglées qui ne sont pas sur le dessin
+    if (!d.autres.empty())
+        texte_milieu(c, c.f.texte, 12 * s, ka.x + ix, kb.y - 16 * s, kAmbre, d.autres.c_str());
+    // la souris
+    dessiner_souris(c, sa, sb, d);
+    if (!d.mouvement.empty()) {
+        const float place = sb.x - sa.x - 24 * s;
+        const float px = taille_qui_tient(c.f.texte, 12 * s, 7 * s, 0.5f * s, place, d.mouvement.c_str());
+        texte_milieu_centre(c, c.f.texte, px, (sa.x + sb.x) * 0.5f, sb.y - 18 * s, kGris, d.mouvement.c_str());
+    }
+}
+
 }  // namespace controls
 }  // namespace menu
 }  // namespace hos
