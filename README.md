@@ -212,6 +212,16 @@ buttons, shape each stick and set where the triggers register. Each button shows
 game's own Controls screen, for the Arwing) beside the Switch button it sends, and the line below gives the details
 of the highlighted one.
 
+<p align="center">
+  <img src="docs/screenshots/controls-layout.png" alt="F1 Controls screen: the controller drawn with every button and what it does in the game" width="49%">
+  <img src="docs/screenshots/controls-keys-mouse.png" alt="F1 Controls screen: keyboard and mouse layout" width="49%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/controls-sticks-custom.png" alt="F1 Controls screen: stick response set to Custom, with the curve drawn from three points" width="49%">
+  <img src="docs/screenshots/controls-layout-xbox.png" alt="F1 Controls screen: the same layout for an Xbox controller" width="49%">
+  <br><sub>The Controls screen, drawn by the port (nothing from the game): the layout for a PlayStation and an Xbox controller, the keyboard and mouse, and a custom stick curve.</sub>
+</p>
+
 Under **Keys · Mouse** the same screen draws your **keyboard** (every bound key lit and named by what it does, with the
 default Shift / Space of the mouse steering mode) and your **mouse** (each button and wheel direction labelled).
 
