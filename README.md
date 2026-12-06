@@ -62,6 +62,13 @@ All figures come from the computer above, at 3440×1440, 100% render scale, a 12
 - **With the shipped shader list:** the same stretch, again with nothing saved by macOS and with the list prepared before
   entering the level (`async_shaders` off), had 1 s frozen in all and no freeze over 0.2 s, against 79 s without it. One
   run each. The level was already in the list, so this is the best case.
+- **Game constants in video memory (macOS, on by default):** the game's constants, among them the light tables of the
+  Corneria buildings, are copied into video memory instead of being read by the card from the PC's memory. In scripted
+  runs of the Corneria level the city stretch took the card 4.3 to 4.8 ms per frame instead of 13 to 15 ms (about 100 fps
+  instead of 60 to 70, the game's own processing is the limit now), and the Andross boss ran at 120 fps in 3 of 3 launches
+  instead of staying at 24 to 29 fps in 3 of 3 (HDR too). Eleven other scenes were faster or equal. These were hidden
+  test runs, not play by eye. `RECOMP_UBO_VRAM=0` turns it off. The experimental `vertex_buffers_vram` setting also
+  works on macOS now (off by default: 20 to 35% less card time in cutscenes, but more processor work in the city).
 
 ## What you need
 

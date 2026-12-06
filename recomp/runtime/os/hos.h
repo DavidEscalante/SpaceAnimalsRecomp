@@ -136,6 +136,7 @@ void mem_noyau_liberer();   // fin de mem_noyau_essayer
 // RECOMP_VB_VRAM (vk_render.cpp) : morceaux de la mémoire du jeu copiés en mémoire vidéo, protégés en écriture
 namespace vkr {
 bool vbw_faute(uint64_t addr);                     // écriture fautive : vrai si c'était un morceau suivi (reprendre)
+void vbw_diag(char* buf, size_t n);                  // diagnostic du dernier refus de vbw_faute
 void vbw_ecriture(uint64_t addr, uint64_t size);   // écrite sans faute (noyau, GPU) ou remappée : copies périmées
 }  // namespace vkr
 struct MemNoyau {

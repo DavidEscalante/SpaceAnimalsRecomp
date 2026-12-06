@@ -1582,10 +1582,20 @@ int mem_pression() { return 0; }
 void mem_veille_init() {}
 void mem_census_init() {}
 void mem_vides_init() {}
+#ifdef __APPLE__
+// macOS (RECOMP_VB_VRAM) : le noyau qui écrit dans une page protégée en lecture seule renvoie EFAULT au lieu de fauter ;
+// même garde qu'avec Windows : le suivi des sommets ne pose pas de protection pendant une lecture de fichier.
+static SRWLOCK g_noyau_lock = SRWLOCK_INIT;
+void mem_noyau_debut() { AcquireSRWLockShared(&g_noyau_lock); }
+void mem_noyau_fin() { ReleaseSRWLockShared(&g_noyau_lock); }
+bool mem_noyau_essayer() { return TryAcquireSRWLockExclusive(&g_noyau_lock) != 0; }
+void mem_noyau_liberer() { ReleaseSRWLockExclusive(&g_noyau_lock); }
+#else
 void mem_noyau_debut() {}
 void mem_noyau_fin() {}
 bool mem_noyau_essayer() { return true; }   // garde du noyau sans objet sous Linux (comme mem_noyau_debut)
 void mem_noyau_liberer() {}
+#endif
 void mem_epingler(uint64_t addr, uint64_t size) {
     std::lock_guard<std::mutex> lk(g_epingle_mx);
     g_epingles[{addr, addr + size}]++;

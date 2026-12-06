@@ -5,6 +5,11 @@
 #define _WIN32_WINNT 0x0A00   // Windows 10+ : SetProcessInformation (minuteur)
 #endif
 #include "hos.h"
+#ifdef __APPLE__
+#include <mach/mach_init.h>
+#include <mach/mach_vm.h>
+#include <mach/vm_region.h>
+#endif
 #include "settings.h"
 #include "vk_render.h"
 #ifdef __APPLE__
@@ -252,6 +257,11 @@ void sig_crash(int sig, siginfo_t* si, void* ucv) {
     const uint64_t rip = PLAT_UC_RIP(uc);
     const uint64_t a = (uint64_t)si->si_addr;
     const bool ecriture = (PLAT_UC_ERR(uc) & 2) != 0;
+#ifdef __APPLE__
+    // RECOMP_VB_VRAM : écriture dans un morceau de sommets copié en mémoire vidéo (protégé en lecture seule par
+    // mprotect). macOS signale cette faute de protection par SIGBUS (SIGSEGV pour une adresse non mappée).
+    if (ecriture && (sig == SIGBUS || sig == SIGSEGV) && vkr::vbw_faute(a)) return;
+#endif
     if (sig == SIGSEGV && mem_fault(a, ecriture)) return;   // (rien à engager sous Linux : toujours 0)
     if (g_crashing++) {
         for (;;) pause();
@@ -264,6 +274,23 @@ void sig_crash(int sig, siginfo_t* si, void* ucv) {
     } else {
         HLOG("crash", "signal %d (%s) from %s", sig, strsignal(sig), host_frame(rip).c_str());
     }
+#ifdef __APPLE__
+    {
+        char d[400];
+        vkr::vbw_diag(d, sizeof d);
+        HLOG("crash", "%s", d);
+        // protection réelle de la page fautive selon le noyau
+        mach_vm_address_t ra = a & ~0xfffull;
+        mach_vm_size_t rs = 0;
+        vm_region_basic_info_data_64_t ri{};
+        mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t on = MACH_PORT_NULL;
+        const kern_return_t kr = mach_vm_region(mach_task_self(), &ra, &rs, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&ri, &cnt, &on);
+        HLOG("crash", "kernel view of 0x%llx: kr %d region 0x%llx +0x%llx prot %d max %d shared %d reserved %d",
+             (unsigned long long)a, (int)kr, (unsigned long long)ra, (unsigned long long)rs, ri.protection,
+             ri.max_protection, ri.shared, ri.reserved);
+    }
+#endif
     print_guest_state();
     print_backtrace_linux(rip);
     fflush(nullptr);

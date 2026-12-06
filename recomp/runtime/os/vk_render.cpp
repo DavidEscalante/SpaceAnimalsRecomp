@@ -1796,7 +1796,15 @@ uint64_t g_banques_gen = 1;
 // à travers le bus PCIe (mémoire importée). Sur la RX 6950 XT, un défaut de cache sur la RAM coûte ~70 fois une lecture
 // en mémoire vidéo (scratchpad sysrd).
 bool ubo_vram() {
+#ifdef __APPLE__
+    // macOS : par défaut (2026-12-06). Les constantes du jeu (tables de lumières des bâtiments de Corneria, banques 8 à
+    // 10) lues dans la RAM du PC à travers le PCIe coûtaient 3 fois plus au GPU dans la ville de Corneria (13-15 ms
+    // contre 4,3-4,8 ms) et mettaient l'Andross dans son état lent (24-29 i/s) à presque chaque lancement d'essai
+    // (3 lancements sur 3 à 120 i/s avec, 3 sur 3 lents sans). RECOMP_UBO_VRAM=0 : comme avant.
+    static const bool on = !(getenv("RECOMP_UBO_VRAM") && *getenv("RECOMP_UBO_VRAM") == '0');
+#else
     static const bool on = getenv("RECOMP_UBO_VRAM") && *getenv("RECOMP_UBO_VRAM") == '1';
+#endif
     return on;
 }
 uint64_t g_ring_haut = 0;   // fin de la partie écrite de l'anneau depuis le début de l'enregistrement (envoi au GPU)
@@ -7835,7 +7843,9 @@ struct VbIdx { uint32_t count = 0, isz = 0; uint64_t gsum = 0; uint32_t mn = 0, 
 std::unordered_map<uint64_t, VbIdx> g_vbw_idx;
 
 bool vbv_actif() {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
+    // macOS (essai) : mprotect pour la protection, SIGSEGV et SIGBUS (une écriture dans une page en lecture seule donne
+    // SIGBUS sous macOS) pour le gestionnaire de fautes (host_main.cpp), garde du noyau réelle (memory.cpp)
     static const bool on = settings().vertex_buffers_vram;   // recomp.ini ou RECOMP_VB_VRAM
 #else
     // Linux : toujours désactivé. Le suivi protège les morceaux en écriture et compte sur le gestionnaire de fautes
@@ -7909,11 +7919,30 @@ void vbw_ecriture(uint64_t addr, uint64_t size) {
 
 void vbw_oublie(uint64_t base, uint64_t size) { vbw_marquer(base, size, VW_ABSENT); }
 
+// Dernier refus de vbw_faute (diagnostic d'une faute non rattrapée, affiché par le gestionnaire de plantages)
+std::atomic<int> g_vbw_why{0}, g_vbw_why_state{0}, g_vbw_why_errno{0}, g_vbw_why_rep{0};
+std::atomic<uint64_t> g_vbw_why_addr{0};
+void vbw_diag(char* buf, size_t n) {
+    snprintf(buf, n, "vbw_faute last refusal: reason %d (1 no cells, 2 cell not found, 3 protect failed on tracked page, "
+                     "4 repeated fault on untracked page, 5 protect failed) addr 0x%llx state %d errno %d rep %d; cells %d",
+             g_vbw_why.load(), (unsigned long long)g_vbw_why_addr.load(), g_vbw_why_state.load(), g_vbw_why_errno.load(),
+             g_vbw_why_rep.load(), g_vbw_n.load());
+}
 bool vbw_faute(uint64_t addr) {
-    if (!g_vbw_n.load(std::memory_order_acquire)) return false;
-    thread_local uint64_t der = 0;
+    if (!g_vbw_n.load(std::memory_order_acquire)) { g_vbw_why = 1; g_vbw_why_addr = addr; return false; }
+    thread_local uint64_t der = 0, der_ns = 0;
     thread_local int rep = 0;
     const uint64_t page = addr & ~0xfffull;
+    {
+        // Le garde-fou « deux reprises au plus » vise une instruction qui refaute en boucle (une autre protection que
+        // la nôtre) ; il ne doit pas compter les fautes de deux images différentes sur une même page « chaude » que le
+        // jeu réécrit sans cesse (macOS, 2026-12-06 : plantage après 70 à 200 s). Seul compte un retour en moins de 2 ms.
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        const uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+        if (now - der_ns > 2000000ull) rep = 0;
+        der_ns = now;
+    }
     bool ok = false;
     AcquireSRWLockExclusive(&g_vbw_lk);
     auto it = g_vbw.find(addr & ~(VBW_CELL - 1));
@@ -7923,6 +7952,7 @@ bool vbw_faute(uint64_t addr) {
         DWORD av = 0;
         if (c.st[i] == VW_PROPRE) {
             ok = VirtualProtect((void*)(c.base + i * VBW_P), VBW_P, PAGE_READWRITE, &av) != 0;
+            if (!ok) g_vbw_why = 3, g_vbw_why_addr = addr, g_vbw_why_errno = errno, g_vbw_why_state = c.st[i];
             c.gen[i]++;
             vbw_bit(c, i, false);
             c.st[i] = ok ? VW_SALE : VW_ABSENT;
@@ -7947,7 +7977,12 @@ bool vbw_faute(uint64_t addr) {
             rep = page == der ? rep + 1 : 1;
             der = page;
             ok = VirtualProtect((void*)(c.base + i * VBW_P), VBW_P, PAGE_READWRITE, &av) != 0;
+            if (!ok) g_vbw_why = 5, g_vbw_why_addr = addr, g_vbw_why_errno = errno, g_vbw_why_state = c.st[i];
+        } else {
+            g_vbw_why = 4, g_vbw_why_addr = addr, g_vbw_why_state = c.st[i], g_vbw_why_rep = rep;
         }
+    } else {
+        g_vbw_why = 2, g_vbw_why_addr = addr;
     }
     ReleaseSRWLockExclusive(&g_vbw_lk);
     return ok;
