@@ -113,6 +113,17 @@ const Texte TEXTES[] = {
     {"hdr_pic_aide", "La luminosité maximale de votre écran en HDR, en nits. Auto : ce que l'écran annonce, sinon 400. Le jeu y ajuste ses hautes lumières.",
      "Your screen's maximum HDR brightness, in nits. Auto: what the screen reports, otherwise 400. The game fits its highlights to it."},
     {"hdr_pic_auto", "Auto", "Auto"},
+#ifdef __APPLE__
+    {"tons", "Courbe HDR", "HDR tone mapping"},
+    {"tons_aide",
+     "Comment les fortes lumières sont ramenées à votre écran. Jeu : l'original. PsychoV35 et Reinhard : même luminosité, "
+     "couleurs vives traitées autrement. Hable : lumières plus éclatantes. HDR seulement.",
+     "How strong light is fitted to your screen. Game: the original. PsychoV35 and Reinhard: same brightness, bright colours "
+     "handled differently. Hable: punchier highlights. HDR only."},
+    {"tons_jeu", "Jeu (original)", "Game (original)"},
+    {"hdr_contraste", "Contraste HDR", "HDR contrast"},
+    {"hdr_contraste_aide", "100 % : celui du jeu. HDR seulement.", "100 %: the game's own. HDR only."},
+#endif
     {"brouillard", "Brouillard", "Fog"},
     {"brouillard_aide", "Brouillard volumétrique du jeu. Désactivé : bien plus rapide sur une petite carte graphique (Steam Deck).",
      "The game's volumetric fog. Off: much faster on a small graphics card (Steam Deck)."},
@@ -618,6 +629,8 @@ struct Choix {
     int souris_inverse = 1;     // mouse_steer_invert_y
     int hdr = 0;           // Settings::hdr (ligne montrée sous macOS)
     int hdr_pic = kPicAuto;   // Settings::hdr_peak, kPicAuto pour « auto »
+    int tons = 0;             // Settings::hdr_tone_mapping (macOS)
+    int hdr_contraste = 100;  // Settings::hdr_contrast
     int stick_vu = 0;      // page des sticks : celui qu'on règle (0 gauche, 1 droit ; pas un réglage)
     int courbe_g = 0, courbe_d = 0;            // Settings::stick_response
     int zone_g = 10, zone_d = 10;              // Settings::stick_deadzone
@@ -691,6 +704,8 @@ Choix choix_de(const Settings& s) {
     c.souris_vitesse = std::clamp(s.mouse_speed, 10, 1000);
     c.hdr = std::clamp(s.hdr, 0, 2);
     c.hdr_pic = s.hdr_peak ? std::clamp(s.hdr_peak, 400, 10000) : kPicAuto;
+    c.tons = std::clamp(s.hdr_tone_mapping, 0, 3);
+    c.hdr_contraste = std::clamp(s.hdr_contrast, 50, 150);
     c.courbe_g = std::clamp(s.stick_response[0], 0, 4), c.courbe_d = std::clamp(s.stick_response[1], 0, 4);
     c.p1_g = s.stick_curve[0][0], c.p2_g = s.stick_curve[0][1], c.p3_g = s.stick_curve[0][2];
     c.p1_d = s.stick_curve[1][0], c.p2_d = s.stick_curve[1][1], c.p3_d = s.stick_curve[1][2];
@@ -734,6 +749,8 @@ void vers(const Choix& c, Settings& s) {
     s.mouse_speed = c.souris_vitesse;
     s.hdr = c.hdr;
     s.hdr_peak = c.hdr_pic < 400 ? 0 : c.hdr_pic;
+    s.hdr_tone_mapping = c.tons;
+    s.hdr_contrast = c.hdr_contraste;
     s.stick_response[0] = c.courbe_g, s.stick_response[1] = c.courbe_d;
     s.stick_deadzone[0] = c.zone_g, s.stick_deadzone[1] = c.zone_d;
     s.stick_outer[0] = c.bord_g, s.stick_outer[1] = c.bord_d;
@@ -858,6 +875,12 @@ void ap_taille(int v) { settings_vivants().menu_size = v + 1; }
 void ap_couleurs(int v) { settings_vivants().menu_colors = v; }
 void ap_invites(int v) { settings_vivants().prompt_icons = v != 0; }   // textures renvoyées à leur prochain usage
 void ap_cadence(int v) { settings_vivants().frame_pacing = v != 0; }   // lu à chaque image (nvn_gpu.cpp)
+#ifdef __APPLE__
+std::string tx_tons(int v) { return v == 1 ? "PsychoV35" : v == 2 ? "Hable" : v == 3 ? "Reinhard" : T("tons_jeu"); }
+std::string tx_contraste(int v) { return std::to_string(v) + " %"; }
+void ap_tons(int v) { settings_vivants().hdr_tone_mapping = v; }   // lus à chaque image (vk_render.cpp : tm_rafraichir)
+void ap_contraste(int v) { settings_vivants().hdr_contrast = v; }
+#endif
 void ap_vsync(int v) { settings_vivants().scanline_sync = v != 0; }     // lus à chaque image (nvn_gpu.cpp)
 void ap_position(int v) { settings_vivants().scanline_position = v; }
 void ap_demarrage(int v) { settings_vivants().start_screen = v != 0; }
@@ -931,6 +954,9 @@ void lignes_init() {
     // montrée sauf avec HDR = non ; une valeur plus haute écrite dans recomp.ini reste atteignable
     g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "hdr_pic", &Choix::hdr_pic, kPicAuto, std::max(2000, g_c.hdr_pic), 50, tx_nits, true,
                         "hdr_peak"});
+    choix(V_GRAPHISMES, "tons", &Choix::tons, 3, tx_tons, false, "hdr_tone_mapping", ap_tons);
+    g_lignes.push_back({V_GRAPHISMES, G_CURSEUR, "hdr_contraste", &Choix::hdr_contraste, 50, 150, 5, tx_contraste, false,
+                        "hdr_contrast", ap_contraste});
 #endif
     {   // limite d'images par seconde
 #ifdef __APPLE__
@@ -1058,6 +1084,7 @@ std::vector<int> lignes_de(int vue) {
             (g_lignes[i].v != &Choix::souris_centre || g_c.souris == 1) &&
             (g_lignes[i].v != &Choix::souris_inverse || g_c.souris == 1) &&
             (g_lignes[i].v != &Choix::hdr_pic || g_c.hdr != Settings::HDR_NON) &&
+            ((g_lignes[i].v != &Choix::tons && g_lignes[i].v != &Choix::hdr_contraste) || g_c.hdr != Settings::HDR_NON) &&
             (!g_lignes[i].sur_mesure || (g_c.stick_vu ? g_c.courbe_d : g_c.courbe_g) == stick::R_MESURE))
             v.push_back(i);
     return v;
@@ -1067,6 +1094,7 @@ const char* groupe_de(const Ligne& l) {
     if (l.vue != V_GRAPHISMES && l.vue != V_JEU) return nullptr;
     static const char* const t[][2] = {
         {"aff", "g_affichage"}, {"res", "g_affichage"}, {"hdr", "g_affichage"}, {"hdr_pic", "g_affichage"},
+        {"tons", "g_affichage"}, {"hdr_contraste", "g_affichage"},
         {"hz", "g_mouvement"}, {"vsync", "g_mouvement"}, {"position", "g_mouvement"}, {"cadence", "g_mouvement"},
         {"carte", "g_systeme"},
         {"volume", "g_son"}, {"langue", "g_interface"}, {"invites", "g_interface"}, {"taille", "g_interface"}, {"couleurs", "g_interface"},
@@ -1268,10 +1296,14 @@ bool sans_fsr(const Ligne& l) {
 }
 // netteté des textures : sans objet quand la 3D est rendue à la taille de l'écran
 bool sans_agrandissement(const Ligne& l) { return l.v == &Choix::textures && g_c.echelle >= 100; }
-// ceux qu'on juge sur l'image du jeu et qui valent sans relancer
+// Ceux qu'on juge sur l'image du jeu et qui valent sans relancer : tous (demande de David, 2026-12-07). Une nouvelle
+// ligne en direct qui change l'image est à ajouter ici ; la taille et les couleurs du menu n'y sont pas, elles se
+// jugent sur le menu.
 bool apercu_possible(const Ligne& l) {
-    static int Choix::* const vus[] = {&Choix::qualite, &Choix::echelle, &Choix::nettete, &Choix::textures, &Choix::hz,
-                                       &Choix::vsync,   &Choix::position, &Choix::cadence, &Choix::invites};
+    static int Choix::* const vus[] = {&Choix::plein_ecran, &Choix::tons,     &Choix::hdr_contraste, &Choix::hz,
+                                       &Choix::vsync,       &Choix::position, &Choix::cadence,       &Choix::qualite,
+                                       &Choix::echelle,     &Choix::nettete,  &Choix::textures,      &Choix::invites,
+                                       &Choix::fps};
     if (l.relance || !l.applique) return false;
     for (auto m : vus)
         if (l.v == m) return true;

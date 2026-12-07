@@ -69,6 +69,10 @@ hdr = auto
 ; Luminosité maximale de l'écran, en nits (400 à 10000). auto : sous macOS, ce que l'écran annonce, sinon 400.
 ; Screen peak brightness in nits (400 to 10000). auto: on macOS, what the screen reports, otherwise 400.
 hdr_peak = auto
+; Courbe HDR : game (celle du jeu), psychov (PsychoV35 de RenoDX), hable (Uncharted 2) ou reinhard ; contraste 50 à 150 %.
+; HDR tone mapping: game (the game's own), psychov (RenoDX's PsychoV35), hable (Uncharted 2) or reinhard; contrast 50 to 150 %.
+hdr_tone_mapping = game
+hdr_contrast = 100
 
 ; Invites du jeu : true = elles montrent ce que vous utilisez (touches et souris, ou boutons de votre manette PlayStation
 ; ou Xbox) ; false = les boutons de la Switch.
@@ -595,6 +599,17 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         if (lower(trim(v)) == "auto") g_settings.hdr = Settings::HDR_AUTO;
         else if (parse_bool(v, &b)) g_settings.hdr = b ? Settings::HDR_OUI : Settings::HDR_NON;
         else HLOG("cfg", "%s: hdr = '%s' invalid (auto, true or false): ignored", src, v.c_str());
+    } else if (k == "hdr_tone_mapping") {
+        const std::string t = lower(trim(v));
+        int n = -1;
+        for (int i = 0; i < 4; i++)
+            if (t == kCourbesHdr[i]) n = i;
+        if (n >= 0) g_settings.hdr_tone_mapping = n;
+        else HLOG("cfg", "%s: hdr_tone_mapping = '%s' invalid (game, psychov, hable or reinhard): ignored", src, v.c_str());
+    } else if (k == "hdr_contrast") {
+        const long n = atol(v.c_str());
+        if (n >= 50 && n <= 150) g_settings.hdr_contrast = (int)n;
+        else HLOG("cfg", "%s: hdr_contrast = '%s' invalid (50 to 150): ignored", src, v.c_str());
     } else if (k == "hdr_peak" && lower(trim(v)) == "auto") {
         g_settings.hdr_peak = 0;
     } else if (k == "hdr_peak" || k == "hdr_paper_white") {
@@ -1007,6 +1022,8 @@ void settings_init(int argc, char** argv) {
     if (const char* e = getenv("RECOMP_VSYNC")) apply("vsync", e, "RECOMP_VSYNC");
     if (const char* e = getenv("RECOMP_HDR")) apply("hdr", e, "RECOMP_HDR");
     if (const char* e = getenv("RECOMP_HDR_PEAK")) apply("hdr_peak", e, "RECOMP_HDR_PEAK");
+    if (const char* e = getenv("RECOMP_HDR_TONE_MAPPING")) apply("hdr_tone_mapping", e, "RECOMP_HDR_TONE_MAPPING");
+    if (const char* e = getenv("RECOMP_HDR_CONTRAST")) apply("hdr_contrast", e, "RECOMP_HDR_CONTRAST");
     if (const char* e = getenv("RECOMP_HDR_PAPER_WHITE")) apply("hdr_paper_white", e, "RECOMP_HDR_PAPER_WHITE");
     if (const char* e = getenv("RECOMP_WINDOW")) apply("window_mode", e, "RECOMP_WINDOW");
     if (const char* e = getenv("RECOMP_LANGUAGE")) apply("language", e, "RECOMP_LANGUAGE");

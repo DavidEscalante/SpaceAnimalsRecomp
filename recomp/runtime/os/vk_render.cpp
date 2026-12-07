@@ -83,6 +83,7 @@ inline void* GetProcAddress(HMODULE m, const char* nom) { return dlsym(m, nom); 
 #include "fsr.h"
 #include "metalfx.h"
 #include "dlss_spirv.h"
+#include "tonemap_spirv.h"
 #include "menu.h"
 #include "menu_vk.h"
 #include "prompt_icons.h"
@@ -9548,6 +9549,125 @@ void bind_image(uint64_t handle, uint64_t texpool, int dim) {
     tex_write(10 + dim, tid, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, {VK_NULL_HANDLE, v, VK_IMAGE_LAYOUT_GENERAL});
 }
 
+// ---- Courbe HDR au choix (tonemap.comp) ----------------------------------------------------------------------
+// La table de couleurs HDR du jeu (calcul 434a7989da7958c5, courbe de type 6) est remplacée par la nôtre quand
+// hdr_tone_mapping ou hdr_contrast s'écarte du jeu. Le jeu a plusieurs de ces tables à la fois (la vue principale,
+// d'autres vues pendant une mission) et ne les recalcule qu'aux changements d'étalonnage : chacune est gardée avec ses
+// réglages, et toutes celles qui existent encore sont refaites dès que le joueur change le sien (tm_rafraichir).
+// Elle est suivie par son image, pas par son objet texture : les tables d'une mission sont souvent un nouvel objet sur
+// la mémoire d'une précédente (g.alias), et la poignée d'écriture du jeu resert à autre chose. Pour les refaire, nous
+// écrivons chacune par un descripteur à nous, pris tout en haut du tableau des images (TM_PLACE et en dessous).
+constexpr uint32_t TM_PLACE = 8447, TM_PLACES = 32;   // 8447 : la borne de tonemap.comp
+struct TmTable {
+    uint64_t image = 0;                // clé de g.images
+    uint32_t place = 0;                // notre descripteur : TM_PLACE - place
+    uint32_t jeu[63] = {};             // réglages de son dernier calcul par le jeu
+    int courbe = 0, contraste = 100;   // ce que contient la table
+};
+struct Tonemap {
+    VkPipeline pipe = VK_NULL_HANDLE;
+    bool echec = false;
+    uint32_t ecran[8] = {};            // réglages de la seconde table (aebf37efa24c03ce)
+    bool a_ecran = false;
+    std::vector<TmTable> tables;
+    uint32_t places = 0;               // descripteurs donnés
+};
+static Tonemap tm;
+static void tm_voulu(const uint32_t* jeu, int* courbe, int* contraste) {   // en HDR seulement
+    const bool hdr = tm.a_ecran && jeu[60] == 64 && jeu[61] == 6 && tm.ecran[0] == 1 && tm.ecran[7] == 64;
+    *courbe = hdr ? settings().hdr_tone_mapping : 0;
+    *contraste = hdr ? settings().hdr_contrast : 100;
+}
+static uint64_t tm_image(uint64_t poignee, uint64_t texpool) {   // l'image que désigne la poignée (clé de g.images), ou 0
+    uint64_t objet = 0;
+    {
+        std::lock_guard<std::mutex> lk(nvn::g_desc_lk);
+        nvn::g_texpool.with_key(texpool, [&](const nvn::TexPool& p) {
+            auto it = p.desc.find((uint32_t)(poignee & 0xfffff));
+            if (it != p.desc.end()) objet = it->second.tex;
+        });
+    }
+    if (g.images.count(objet)) return objet;
+    auto al = g.alias.find(objet);
+    return al != g.alias.end() && g.images.count(al->second) ? al->second : 0;
+}
+static bool tm_vivante(const TmTable& t) {
+    auto it = g.images.find(t.image);
+    return it != g.images.end() && it->second.target == 2 && it->second.w == 64 && it->second.h == 64;
+}
+static bool tm_pipeline() {
+    if (tm.pipe || tm.echec) return tm.pipe != VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mi.codeSize = sizeof TONEMAP_SPV;
+    mi.pCode = TONEMAP_SPV;
+    VkShaderModule m = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(g.dev, &mi, nullptr, &m) == VK_SUCCESS) tm.pipe = create_compute_pipeline(m, false);
+    tm.echec = !tm.pipe;
+    if (tm.echec) HLOG("vk", "HDR tone mapping: shader not created, the game's own table stays");
+    return tm.pipe != VK_NULL_HANDLE;
+}
+static void tm_banque(uint8_t* p, const uint32_t* jeu, int courbe, int contraste) {   // tonemap.comp : K_JEU et K_NOUS
+    memcpy(p + 0x400, jeu, sizeof TmTable::jeu);
+    const float c = contraste / 100.0f;
+    uint32_t n[7] = {(uint32_t)courbe, 0, tm.ecran[1], 0, tm.ecran[3], tm.ecran[4], tm.ecran[5]};
+    memcpy(&n[1], &c, 4);
+    // Le contraste du jeu (Options → HDR Settings) est le gamma de la seconde table, refaite en cours de partie : les
+    // autres courbes ne l'inversent pas (1.0 ici), il s'applique par-dessus elles comme sur l'original.
+    const float gamma_neutre = 1.0f;
+    memcpy(&n[3], &gamma_neutre, 4);
+    memcpy(p + 0x500, n, sizeof n);
+}
+static void tm_rafraichir() {   // réglage changé sans calcul du jeu : ses tables sont refaites avec leurs derniers réglages
+    int n = 0, courbe = 0, contraste = 100;
+    for (size_t i = 0; i < tm.tables.size(); i++) {
+        TmTable& t = tm.tables[i];
+        int c, k;
+        tm_voulu(t.jeu, &c, &k);
+        if (c == t.courbe && k == t.contraste) continue;
+        if (!tm_vivante(t)) {
+            tm.tables.erase(tm.tables.begin() + i--);
+            continue;
+        }
+        if (!tm_pipeline()) return;
+        begin_frame();
+        end_render();
+        Image& im = g.images[t.image];
+        const int dim = img_dim_code("3d");
+        image_to_general(im);
+        const VkImageView v = storage_view(im, dim);
+        if (!v) continue;
+        const uint64_t place = TM_PLACE - t.place;
+        g.img_written.erase(place * 8 + dim);
+        tex_write(10 + dim, (uint32_t)place, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, {VK_NULL_HANDLE, v, VK_IMAGE_LAYOUT_GENERAL});
+        flush_tex_writes();
+        VkDescriptorSet set;
+        if (!alloc_bank_sets(1, &set)) break;
+        const uint64_t off = ring_take(0x1000);
+        uint8_t* p = g.ringptr + off;
+        memset(p, 0, 0x1000);
+        memcpy(p + 0x20, &place, 8);
+        tm_banque(p, t.jeu, c, k);
+        VkDescriptorBufferInfo bi{g.ring, off, 0x1000};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = set;
+        w.dstBinding = 0;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        w.pBufferInfo = &bi;
+        vkUpdateDescriptorSets(g.dev, 1, &w, 0, nullptr);
+        barrier_all();
+        vkCmdBindPipeline(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, tm.pipe);
+        vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 0, 1, &set, 0, nullptr);
+        vkCmdBindDescriptorSets(g.cb, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 2, 1, &g.texset, 0, nullptr);
+        g.texset_calc = true;
+        vkCmdDispatch(g.cb, 8, 8, 8);
+        barrier_all();
+        t.courbe = c, t.contraste = k;
+        courbe = c, contraste = k, n++;
+    }
+    if (n) HLOG("vk", "HDR tone mapping: %d table(s) rebuilt (curve %d, contrast %d %%)", n, courbe, contraste);
+}
+
 void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
     std::lock_guard<std::mutex> lk(g_vk_lk);
     ensure_init();
@@ -9641,6 +9761,46 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
         skip("compute pipeline not created", prog.label);
         return;
     }
+    const uint32_t* tm_jeu = nullptr;   // courbe HDR au choix : les réglages du jeu, si sa table est remplacée
+    int tm_courbe = 0, tm_contraste = 100;
+    if (cs->hash == "aebf37efa24c03ce") {
+        const auto& u = s.ubo[5][0];
+        if (u.addr && u.size >= sizeof tm.ecran && mem_valid(u.addr, sizeof tm.ecran))
+            memcpy(tm.ecran, (const void*)u.addr, sizeof tm.ecran), tm.a_ecran = true;
+        for (auto& ih : cs->img)   // sa mémoire a pu être celle d'une de nos tables : plus à refaire
+            if (ih.bank == 0 && img_slot(ih.off) >= 0) {
+                const uint64_t image = tm_image(s.img[5][img_slot(ih.off)], s.texpool);
+                tm.tables.erase(std::remove_if(tm.tables.begin(), tm.tables.end(), [&](const TmTable& t) { return t.image == image; }),
+                                tm.tables.end());
+            }
+    } else if (cs->hash == "434a7989da7958c5") {
+        const auto& u = s.ubo[5][0];
+        uint64_t poignee = 0;
+        for (auto& ih : cs->img)
+            if (ih.bank == 0 && img_slot(ih.off) >= 0) poignee = s.img[5][img_slot(ih.off)];
+        const uint64_t image = poignee ? tm_image(poignee, s.texpool) : 0;
+        if (image && u.addr && u.size >= sizeof TmTable::jeu && mem_valid(u.addr, sizeof TmTable::jeu)) {
+            auto it = std::find_if(tm.tables.begin(), tm.tables.end(), [&](const TmTable& t) { return t.image == image; });
+            if (it == tm.tables.end()) {   // nouvelle : celles qui n'existent plus sont oubliées au passage
+                tm.tables.erase(std::remove_if(tm.tables.begin(), tm.tables.end(), [](const TmTable& t) { return !tm_vivante(t); }),
+                                tm.tables.end());
+                if (tm.tables.size() >= TM_PLACES) tm.tables.erase(tm.tables.begin() + 1);   // la première : la vue principale
+                TmTable t;
+                t.image = image;
+                for (bool prise = true; prise; ) {   // un descripteur qu'aucune table gardée n'utilise
+                    t.place = tm.places++ % TM_PLACES;
+                    prise = std::any_of(tm.tables.begin(), tm.tables.end(), [&](const TmTable& o) { return o.place == t.place; });
+                }
+                tm.tables.push_back(t);
+                it = tm.tables.end() - 1;
+            }
+            memcpy(it->jeu, (const void*)u.addr, sizeof it->jeu);
+            tm_voulu(it->jeu, &tm_courbe, &tm_contraste);
+            if ((tm_courbe || tm_contraste != 100) && tm_pipeline()) pipe = tm.pipe, tm_jeu = it->jeu;
+            else tm_courbe = 0, tm_contraste = 100;
+            it->courbe = tm_courbe, it->contraste = tm_contraste;
+        }
+    }
     // banques : 0 = pilote (poignées d'images), 3 + k = tampon uniforme k (hypothèse : lue en c[3])
     VkDescriptorSet set;
     if (!alloc_bank_sets(1, &set)) {
@@ -9665,6 +9825,7 @@ void dispatch(const nvn::GfxState& s, uint32_t gx, uint32_t gy, uint32_t gz) {
             memset(p, 0, B0);
             uint32_t ng[3] = {gx, gy, gz};
             memcpy(p, ng, 12);   // nombre de groupes (emplacement supposé)
+            if (tm_jeu) tm_banque(p, tm_jeu, tm_courbe, tm_contraste);
             if (inl) memcpy(p + 0x10, s.pushc, std::min<uint32_t>(inl, sizeof s.pushc));
             for (uint32_t k = 0; k < (uint32_t)std::max(0, cs->c0[0]) && k < 32; k++) {
                 const uint64_t d[2] = {s.ubo[5][k].addr, s.ubo[5][k].size};
@@ -10791,6 +10952,7 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop, uint64_t flip
     static const char* t3e = getenv("RECOMP_TEX3D_DUMP");
     static const long tex3d_every = t3e && !strncmp(t3e, "every:", 6) ? atol(t3e + 6) : 0;
     static const long tex3d_frame = t3e && !tex3d_every ? atol(t3e) : -1;
+    tm_rafraichir();
     if ((long)frame == tex3d_frame || (tex3d_every > 0 && frame % (uint64_t)tex3d_every == 0)) tex3d_dump(frame);
     static const long nan_every = getenv("RECOMP_NAN_SCAN") ? atol(getenv("RECOMP_NAN_SCAN")) : 0;
     if (nan_every > 0 && frame % (uint64_t)nan_every == 0) nan_scan(frame);

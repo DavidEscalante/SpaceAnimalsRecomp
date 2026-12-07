@@ -1,0 +1,286 @@
+// Table de couleurs HDR du jeu, réécrite pour offrir d'autres courbes (vk_render.cpp : tonemap). Source de
+// tonemap_spirv.h (tonemap_spirv.py). Remplace le calcul 434a7989da7958c5 (scene_lut_generation, courbe de type 6)
+// quand le réglage hdr_tone_mapping ou hdr_contrast s'écarte du jeu ; sinon le shader du jeu tourne tel quel.
+//
+// Le jeu en HDR : étalonnage du niveau, puis une table (celle-ci) qui garde la couleur de son rendu SDR et prend la
+// luminosité d'une courbe HDR ; une seconde table (aebf37efa24c03ce, calculée au démarrage) ajoute un peu de contraste
+// et ramène le tout au maximum de l'écran (BT.2390). Les autres courbes visent directement l'écran et passent donc par
+// l'inverse de cette seconde table. mapper = 0 reproduit le jeu (vérifié sur les tables relues : moins d'un pas de
+// 10 bits d'écart).
+//
+// PsychoV35 : chemin par défaut de psychov/test35.hlsl de RenoDX, Copyright (C) 2026 Carlos Lopez, licence MIT
+// (https://github.com/clshortfuse/renodx), porté en GLSL. Texte complet de la licence : recomp/licences/RenoDX-LICENSE.txt.
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_scalar_block_layout : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(set = 0, binding = 0, scalar) uniform Banque0 { uint d[1024]; } b0;
+layout(set = 2, binding = 15) writeonly uniform image3D IMG3D[];
+
+const uint K_JEU = 256u;   // les 63 réglages du jeu (banque 3 du calcul d'origine), recopiés à 0x400
+const uint K_NOUS = 320u;  // à 0x500 : courbe, contraste, puis les réglages de la seconde table
+float k(int i) { return uintBitsToFloat(b0.d[K_JEU + uint(i)]); }
+vec3 k3(int i) { return vec3(k(i), k(i + 1), k(i + 2)); }
+float nous(int i) { return uintBitsToFloat(b0.d[K_NOUS + uint(i)]); }
+int mapper() { return int(b0.d[K_NOUS]); }
+float contraste() { return nous(1); }
+bool d_ootf() { return b0.d[K_NOUS + 2u] != 0u; }
+float d_gamma() { return nous(3); }
+float d_paper() { return nous(4); }
+float d_black() { return nous(5); }
+float d_peak() { return nous(6); }   // maximum de l'écran, en PQ
+
+const float MID = 0.18;
+const vec3 LUMA_A = vec3(0.2125, 0.7154, 0.0721);
+const vec3 LUMA_B = vec3(0.2126, 0.7152, 0.0722);
+const vec3 LUMA_2020 = vec3(0.2627, 0.678, 0.0593);
+
+// matrices écrites ligne par ligne (mul(M, v) = v * M)
+const mat3 RGB_TO_LMS = mat3(0.31399022, 0.63951294, 0.04649755, 0.15537241, 0.75789446, 0.08670142,
+                             0.01775239, 0.10944209, 0.87256922);
+const mat3 LMS_TO_RGB = mat3(5.4722118, -4.6419601, 0.16963708, -1.1252419, 2.2931709, -0.1678952,
+                             0.02980165, -0.19318072, 1.1636479);
+const mat3 LMS_TO_ICTCP = mat3(0.5, 0.5, 0.0, 1.6137695, -3.3234863, 1.7097168, 4.3781738, -4.2456055, -0.13256836);
+const mat3 ICTCP_TO_LMS = mat3(1.0, 0.00860904, 0.11103, 1.0, -0.00860904, -0.11103, 1.0, 0.560031, -0.320627);
+const mat3 TO_2020 = mat3(0.62740195, 0.32929197, 0.0433061, 0.06909549, 0.91954428, 0.01136023,
+                          0.01639371, 0.08802816, 0.89557815);
+// seconde table (constantes de son shader)
+const mat3 D_RGB_TO_LMS = mat3(0.44079414, 0.53536731, 0.0238169208, 0.161979795, 0.758639216, 0.0793617368, 0, 0.0257767495, 0.974051595);
+const mat3 D_LMS_TO_RGB = mat3(3.06463099, -2.1661427, 0.101553932, -0.656156898, 1.78559375, -0.129438907, 0.0173641704, -0.0472529493, 1.03006506);
+
+const float M1 = 0.1593017578125, M2 = 78.84375, C1 = 0.8359375, C2 = 18.8515625, C3 = 18.6875;
+vec3 pq(vec3 x) {
+    vec3 p = pow(abs(x), vec3(M1));
+    return pow((C1 + C2 * p) / (1.0 + C3 * p), vec3(M2));
+}
+vec3 pq_inv(vec3 v) {
+    vec3 p = pow(abs(v), vec3(1.0 / M2));
+    return pow(max(p - C1, 0.0) / (C2 - C3 * p), vec3(1.0 / M1));
+}
+
+// ---- étalonnage du niveau (repris du jeu) ----------------------------------------------------------------------
+float poids(float y, float centre, float largeur) {
+    return clamp((2.0 * y - centre * 0.016) * (1.0 / max(largeur, 1e-6)) + 0.5, 0.0, 1.0);
+}
+vec3 teinte(vec3 c, float degres) {   // rotation de la teinte (teinte, saturation, valeur), comme le jeu
+    bool gb = c.g >= c.b;
+    float hi_gb = gb ? c.g : c.b, lo_gb = gb ? c.b : c.g;
+    bool r_max = c.r >= hi_gb;
+    float milieu = r_max ? hi_gb : c.r, maxi = r_max ? c.r : hi_gb, mini = min(lo_gb, milieu);
+    float decal = r_max ? (gb ? -0.0 : -1.0) : (gb ? -1.0 / 3.0 : 2.0 / 3.0);
+    float chroma = maxi - mini;
+    float h = degres / 360.0 + abs((milieu - lo_gb) / (6.0 * chroma + 1e-10) + decal);
+    float s = chroma / (maxi + 1e-10);
+    vec3 f = fract(h + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0));
+    return maxi * (1.0 + s * (clamp(abs(f * 6.0 - 3.0) - 1.0, 0.0, 1.0) - 1.0));
+}
+vec3 etalonner(vec3 c) {
+    float y = dot(c, LUMA_A);
+    c = y + (c - y) * k(1);
+    c = c + (c * k3(4) - c) * k(7);
+    if (k(0) != 0.0) c = teinte(c, k(0));
+    float lo = k(28), wlo = k(29), hi = k(30), whi = k(31);
+    float ombre = 1.0 - poids(dot(c, LUMA_B), lo, wlo);
+    c = max(c * 125.0 + (k3(8) + k(11)) * ombre, 0.0);
+    y = dot(c, LUMA_B / 125.0);
+    float moyen = clamp(poids(y, lo, wlo) - poids(y, hi, whi), 0.0, 1.0);
+    vec3 g = 1.0 - (k3(12) + k(15)) * moyen;
+    c = mix(vec3(0.0), pow(abs(c) / 125.0, g), notEqual(c, vec3(0.0))) * 125.0 * (1.0 + moyen * k(15));
+    float haut = poids(dot(c, LUMA_B / 125.0), hi, whi);
+    c = c * (1.0 + haut * (k3(16) + k(19) - 2.0));
+    c = c + (k3(20) + k(23)) * (c * 0.008);
+    vec3 pente = (2.0 - k3(24)) * k(27);
+    c = c * pente + (0.5 - 0.5 * pente);
+    for (int n = 0; n < 3; n++) {
+        float y2 = dot(c, LUMA_B / 125.0), y1 = dot(c, LUMA_A);
+        float w = n == 0 ? 1.0 - poids(y2, lo, wlo)
+                  : n == 1 ? clamp(poids(y2, lo, wlo) - poids(y2, hi, whi), 0.0, 1.0)
+                           : poids(y2, hi, whi);
+        c = c + w * ((c - y1) * k(32 + n) + y1 - c);
+    }
+    return c;
+}
+
+// ---- la courbe du jeu ----------------------------------------------------------------------------------------
+vec3 courbe_sdr(vec3 x) {
+    return clamp(x * (x * k(44) + k(45)) / (x * (x * k(46) + k(47)) + k(48)), 0.0, 1.0);
+}
+vec3 rendu_sdr(vec3 c) {
+    float y = dot(c, LUMA_B);
+    float t = clamp((y - k(50)) / (k(49) - k(50)), 0.0, 1.0);
+    float w = t * t * (3.0 - 2.0 * t);
+    float u = (-0.0999 * c.r - 0.33610001 * c.g + 0.436 * c.b) * w;
+    float v = (0.615 * c.r - 0.55860001 * c.g - 0.0564 * c.b) * w;
+    vec3 doux = vec3(y + 1.2803 * v, y - 0.2148 * u - 0.38060001 * v, y + 2.128 * u);
+    float m = w * (1.0 - k(51)) + k(51);
+    return courbe_sdr(doux) + m * (courbe_sdr(c) - courbe_sdr(doux));
+}
+float courbe_hdr(float x) { return x * (x * k(52) + k(53)) / (x * (x * k(54) + k(55)) + k(56)); }
+vec3 table_du_jeu(vec3 c) {   // c : Rec.2020 étalonné
+    float paper = k(62), s = paper * 1e-4;
+    vec3 lms = pq((c * RGB_TO_LMS) * s);
+    float y = pq_inv(vec3(0.5 * (lms.x + lms.y))).x * 10000.0 / paper;
+    vec3 ictcp = pq((rendu_sdr(c) * RGB_TO_LMS) * s) * LMS_TO_ICTCP;
+    ictcp.x = pq(vec3(courbe_hdr(y) * s)).x;
+    return pq_inv(ictcp * ICTCP_TO_LMS) * LMS_TO_RGB * (10000.0 / paper);
+}
+
+// ---- ancres des autres courbes : le gris moyen et le contraste du jeu à l'écran ------------------------------
+float oetf709(float v) { return v > 0.018 ? 1.099 * pow(v, 0.45) - 0.099 : 4.5 * v; }
+float ootf_gris(float x) { return d_ootf() ? 0.01 * pow(oetf709(x * 59.52073), 2.4) : x; }
+float gris_ecran(float x) { return ootf_gris(courbe_hdr(x)); }
+
+vec3 contraster(vec3 c, float n, vec3 poids_y) {
+    float y = dot(c, poids_y);
+    return y > 0.0 ? c * pow(y / MID, n - 1.0) : c;
+}
+
+// ---- PsychoV35 (RenoDX, MIT, Copyright (C) 2026 Carlos Lopez) ------------------------------------------------
+const mat3 BT709_TO_XYZ = mat3(0.4123907993, 0.3575843394, 0.1804807884, 0.2126390059, 0.7151686788, 0.0721923154,
+                               0.0193308187, 0.1191947798, 0.9505321522);
+const mat3 XYZ_TO_BT709 = mat3(3.2409699419, -1.5373831776, -0.4986107603, -0.9692436363, 1.8759675015, 0.0415550574,
+                               0.0556300797, -0.2039769589, 1.0569715142);
+const mat3 XYZ_TO_BT2020 = mat3(1.7166511880, -0.3556707838, -0.2533662814, -0.6666843518, 1.6164812366, 0.0157685458,
+                                0.0176398574, -0.0427706133, 0.9421031212);
+const mat3 XYZ_TO_CONE = mat3(0.2670502842655792, 0.8471990148492798, -0.03470416612462053,
+                              -0.38706882411220156, 1.165429935890458, 0.10302286696614202,
+                              0.026727793989083093, -0.02729131667566509, 0.5333267257603284);
+const vec3 YF = vec3(0.68990272, 0.34832189, 0.0);
+float moyenne3(vec3 v) { return v.x + ((v.y - v.x) + (v.z - v.x)) / 3.0; }
+
+vec3 psychov35(vec3 c709, float peak, float contrast, float ancre_in, float ancre_out) {
+    // (mat3 écrite ligne par ligne : A * B en HLSL = B * A ici)
+    mat3 vers_cone = BT709_TO_XYZ * XYZ_TO_CONE;
+    mat3 cone_vers_xyz = inverse(XYZ_TO_CONE);
+    vec3 blanc = vec3(1.0) * vers_cone;
+    vec3 cones = c709 * vers_cone;
+    vec3 a_in = vec3(ancre_in) * vers_cone, a_out = vec3(ancre_out) * vers_cone;
+    vec3 ratio = cones / a_in;
+    // pureté : saturation stable quand l'exposant de la réponse change
+    float neutre = dot(YF, cones) / dot(YF, a_in);
+    vec3 dir = ratio - neutre;
+    float quantite = 1.0 / contrast;
+    if (all(greaterThanEqual(ratio, vec3(0.0))) && neutre > 0.0 && quantite > 1.0)
+        for (int i = 0; i < 3; i++)
+            if (dir[i] < 0.0) quantite = min(quantite, neutre / -dir[i]);
+    ratio = max(neutre + quantite * dir, 0.0);
+    float drive = max(ratio.r, max(ratio.g, ratio.b));
+    if (!(drive > 0.0)) return vec3(0.0);
+    vec3 q = ratio / drive;
+    vec3 a = a_out / (blanc * peak);
+    vec3 n = contrast / (1.0 - a);
+    vec3 u = vec3(0.0), deficit = vec3(1.0);
+    for (int i = 0; i < 3; i++) {
+        if (q[i] <= 0.0) continue;
+        float latent = log(a[i]) - log(1.0 - a[i]) + n[i] * (log(q[i]) + log(drive));
+        float corr = log(1.0 + exp(-abs(latent)));
+        u[i] = exp(min(latent, 0.0) - corr);
+        float queue = exp(-max(latent, 0.0) - corr);   // 1 - u sans soustraction près de 1
+        deficit[i] = queue;
+    }
+    float m = moyenne3(u);
+    vec3 resid = m > 0.5 ? moyenne3(deficit) - deficit : u - m;
+    float rayon = length(resid);
+    vec3 r_dir = rayon > 0.0 ? resid / rayon : vec3(0.0);
+    vec3 source = q - moyenne3(q);
+    float s_rayon = length(source);
+    if (s_rayon > 0.0 && rayon > 0.0) {
+        vec3 milieu = source / s_rayon + r_dir;
+        float l = length(milieu);
+        if (l > 0.0) r_dir = milieu / l;
+    }
+    float moy = peak * m, marge = peak * moyenne3(deficit);
+    vec3 residu = peak * rayon * r_dir;
+    vec3 ecart = (residu * blanc) * cone_vers_xyz * XYZ_TO_BT2020;
+    float echelle = 1.0;
+    for (int i = 0; i < 3; i++) {
+        if (ecart[i] > 0.0) echelle = min(echelle, marge / ecart[i]);
+        else if (ecart[i] < 0.0) echelle = min(echelle, moy / -ecart[i]);
+    }
+    return moy + (residu * echelle * blanc) * cone_vers_xyz * XYZ_TO_BT709;
+}
+
+// ---- Hable (Uncharted 2) et Reinhard -------------------------------------------------------------------------
+const float HA = 0.15, HB = 0.50, HC = 0.10, HD = 0.20, HE = 0.02, HF = 0.30, HW = 11.2;
+float hable1(float x) { return (x * (HA * x + HC * HB) + HD * HE) / (x * (HA * x + HB) + HD * HF) - HE / HF; }
+vec3 hable(vec3 c, float peak, float pente, float mid, float user) {
+    float v = mid / peak * hable1(HW) + HE / HF;
+    float qa = HA * (1.0 - v), qb = HB * (HC - v), qc = HD * (HE - v * HF);
+    float e = (-qb + sqrt(qb * qb - 4.0 * qa * qc)) / (2.0 * qa) / MID;
+    float propre = log(hable1(e * MID * 1.1) / hable1(e * MID / 1.1)) / log(1.21);
+    vec3 x = max(contraster(c, pente * user / propre, LUMA_2020), 0.0);
+    return peak * vec3(hable1(e * x.r), hable1(e * x.g), hable1(e * x.b)) / hable1(HW);
+}
+vec3 reinhard(vec3 c, float peak, float pente, float mid, float user) {
+    float gain = mid / (MID * (1.0 - mid / peak));
+    vec3 x = contraster(c, pente * user / (1.0 - mid / peak), LUMA_2020);
+    float y = dot(x, LUMA_2020);
+    if (!(y > 0.0)) return vec3(0.0);
+    float sortie = gain * y / (1.0 + gain * y / peak);
+    vec3 rgb = x * (sortie / y);
+    float haut = max(rgb.r, max(rgb.g, rgb.b));
+    float garde = haut > peak ? (peak - sortie) / max(haut - sortie, 1e-9) : 1.0;
+    return sortie + (rgb - sortie) * garde;
+}
+
+// ---- inverse de la seconde table -----------------------------------------------------------------------------
+float eetf(float e1) {
+    float pic = d_peak(), ks = 1.5 * pic - 0.5;
+    float t = (e1 - ks) / (1.5 - 1.5 * pic);
+    float t2 = t * t, t3 = t2 * t;
+    float e2 = e1 >= ks ? (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.5 - 1.5 * pic) +
+                              (-2.0 * t3 + 3.0 * t2) * pic
+                        : e1;
+    float r = 1.0 - e2;
+    return e2 + r * r * r * r * d_black();
+}
+vec3 inverse_ecran(vec3 cible, float plafond) {
+    float paper = d_paper();
+    vec3 ictcp = pq((cible * inverse(D_LMS_TO_RGB)) * (paper * 1e-4)) * LMS_TO_ICTCP;
+    float i2 = ictcp.x, bas = 0.0, haut = pq(vec3(plafond * paper / 10000.0)).x;
+    for (int i = 0; i < 20; i++) {
+        float m = 0.5 * (bas + haut);
+        if (eetf(m) < i2) bas = m; else haut = m;
+    }
+    float i1 = 0.5 * (bas + haut);
+    float rapport = min(i2 / max(i1, 1e-6), i1 / max(i2, 1e-6));
+    vec3 avant = vec3(i1, ictcp.yz / max(rapport, 1e-3));
+    vec3 lms = pq_inv(avant * ICTCP_TO_LMS) * (10000.0 / paper);
+    vec3 c = clamp(lms * inverse(D_RGB_TO_LMS), 0.0, 10000.0 / paper);
+    if (d_ootf()) {
+        vec3 t = c * 100.0;
+        float y = pow(max(dot(t, LUMA_2020), 0.0), 1.0 / d_gamma());
+        t = y > 0.0 ? t * pow(y, 1.0 - d_gamma()) : vec3(0.0);
+        vec3 e = pow(max(t, 0.0), vec3(1.0 / 2.4));
+        c = mix(e / 4.5, pow((e + 0.099) / 1.099, vec3(1.0 / 0.45)), greaterThan(e, vec3(0.081))) / 59.52073;
+    }
+    // le jeu lit ses tables à 64 pas sans la correction du demi-pas : compensée pour la seconde
+    vec3 w = log2(1.0 + c * 912.8385) / 16.8;
+    w = (63.0 * w + 0.5) / 64.0;
+    return (exp2(16.8 * w) - 1.0) / 912.8385;
+}
+
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID);
+    vec3 c = (exp2(vec3(p) * (16.8 / 63.0)) - 1.0) * 8.7638737e-06 * k(43);
+    c = etalonner(c);   // Rec.709 linéaire, 0,18 = gris moyen
+    int m = mapper();
+    float user = contraste();
+    vec3 sortie;
+    if (m == 0) {
+        if (user != 1.0) c = contraster(c, user, LUMA_A);
+        sortie = table_du_jeu(c * TO_2020);
+    } else {
+        float mid = gris_ecran(MID);
+        float pente = log(gris_ecran(MID * 1.1) / gris_ecran(MID / 1.1)) / log(1.21);
+        float peak = pq_inv(vec3(d_peak())).x * 10000.0 / d_paper();
+        vec3 cible;
+        if (m == 1) cible = psychov35(max(c, 0.0), peak, pente * user, MID, mid) * TO_2020;
+        else if (m == 2) cible = hable(max(c * TO_2020, 0.0), peak, pente, mid, user);
+        else cible = reinhard(max(c * TO_2020, 0.0), peak, pente, mid, user);
+        cible = clamp(cible, 0.0, peak);
+        if (any(isnan(cible))) cible = vec3(0.0);
+        sortie = inverse_ecran(cible, k(52) / k(54));
+    }
+    imageStore(IMG3D[nonuniformEXT(min(b0.d[8] & 0xfffffu, 8447u))], p, vec4(sortie, 1.0));
+}

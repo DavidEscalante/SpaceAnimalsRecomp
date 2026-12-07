@@ -40,8 +40,8 @@ even), and plays with a controller, a keyboard or a mouse. You build it yourself
 - **Performance tools:** a one-line-per-second record of every session (fps, frame-time spread, processor and card
   time per frame), a graph page that lays sessions on top of each other, and a gamepad recorder and replayer. See
   [docs/performance/README.md](docs/performance/README.md).
-- **HDR** (tested on one 400-nit screen), switched on by itself when the screen is in HDR, and optional removal of the
-  cutscene black bars.
+- **HDR** (tested on one 400-nit screen), switched on by itself when the screen is in HDR, with a choice of tone mapping
+  curves and a contrast slider, and optional removal of the cutscene black bars.
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
   as lines.
 - **An app** in your Applications folder to start the game.
@@ -177,6 +177,8 @@ for the common ones; those that need a restart of the game are marked "needs res
 | `cutscene_bars = false` | Remove the black bars in cutscenes | `true` |
 | `async_shaders = true` | Compile new shaders in the background | `true` on macOS |
 | `hdr = auto` | HDR picture when the screen is in HDR (`auto`, `true`, `false`); also in the F1 menu | `auto` |
+| `hdr_tone_mapping = game` | HDR curve (`game`, `psychov`, `hable`, `reinhard`); also in the F1 menu | `game` |
+| `hdr_contrast = 100` | HDR contrast, 50 to 150 %; also in the F1 menu | 100 |
 | `menu_colors = mint` | Colours of the F1 menu (`mint`, `cockpit`); also in the F1 menu | `mint` |
 | `vertex_buffers_vram = true` | Experimental: vertex data in video memory (see [Performance](#vertex-buffers-in-video-memory-experimental-off-by-default)); `vertex_buffers_vram_mb` caps it | `false`, 2048 |
 
@@ -186,9 +188,9 @@ The menu has a flight-HUD look, with the Graphics and Game settings sorted into 
 switches between Mint (the default) and the orange Cockpit colours at once. **Quit the game** asks first: **No**,
 **Restart** (closes the game and starts it again without the start screen, so that waiting changes apply) or **Yes**.
 
-Changing a setting you judge on the picture hides the menu, leaving only that row at the bottom of the screen: render
-resolution, upscaling quality, FSR sharpening, texture detail, frame rate limit, VSync, scanline position, frame pacing
-and button prompts. Left and right keep adjusting it; **Back** (or Enter, or a click on the game) brings the menu back.
+Changing a setting you judge on the picture hides the menu, leaving only that row at the bottom of the screen: display
+mode, HDR tone mapping, HDR contrast, render resolution, upscaling quality, FSR sharpening, texture detail, frame rate
+limit, VSync, scanline position, frame pacing, button prompts and the FPS counter. Left and right keep adjusting it; **Back** (or Enter, or a click on the game) brings the menu back.
 
 **Gamepad shortcuts** change a setting while you play, without opening the menu. Select a setting that applies at once,
 press **X** (Xbox layout; the footer names the button), then hold **X** (the bomb button), **View**, **LS** or **RS** (a
@@ -306,6 +308,17 @@ uses what the screen itself reports, or 400 if it reports nothing; otherwise set
 [pull request #52](https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/52) by
 [sKuhLight](https://github.com/sKuhLight).
 
+Two more rows change the picture at once, in menus and in missions:
+
+- **HDR tone mapping** chooses how strong light is fitted to your screen. **Game** (default) is the original. **PsychoV35**
+  (from [RenoDX](https://github.com/clshortfuse/renodx)) and **Reinhard** keep about the same brightness and handle bright
+  colours differently; **Hable** gives punchier highlights.
+- **HDR contrast**, 50 to 150 %. It is separate from the game's own contrast setting (Options → HDR Settings), which
+  still applies on top.
+
+They replace the game's own colour table with one computed here, which costs about 0.1 ms or less when it is computed.
+With **Game** and 100 % the game's own shader runs, unchanged.
+
 ## Default controls
 
 Controller buttons follow the position on the pad (the Switch's A is the Xbox B, PlayStation circle). These are the
@@ -351,6 +364,8 @@ defaults:
   part of the Corneria city and the multiplayer Corneria map are limited by the processor work of preparing thousands
   of draw calls.
 - Background shader compiling: how noticeable the late appearance is has not been judged over long play.
+- The other HDR tone mapping curves were checked on the title and main menus and Corneria; other levels and split screen
+  were not.
 - HDR was tried on one 400-nit screen. The screen is only checked at start: turning HDR on or off in macOS, or moving
   the window to another screen, takes effect at the next start. See-through parts of the menu are blended only
   approximately.
@@ -399,6 +414,7 @@ How the engine itself works is described in the original project's developer not
   [SDL](https://www.libsdl.org) (zlib), [glslang](https://github.com/KhronosGroup/glslang),
   [Capstone](https://www.capstone-engine.org), [Dear ImGui](https://github.com/ocornut/imgui) and
   [Python](https://www.python.org). The original project's full notices are in `recomp/licences/`.
+- The PsychoV35 curve is ported from [RenoDX](https://github.com/clshortfuse/renodx) by Carlos Lopez (MIT).
 
 ## License
 

@@ -176,6 +176,8 @@ struct Settings {
     int hdr = HDR_AUTO;
     int hdr_peak = 0;             // 400 à 10000 ; 0 = « auto » : ce qu'annonce l'écran (macOS), sinon 400
     int hdr_paper_white = 203;    // 80 à 500
+    int hdr_tone_mapping = 0;     // courbe HDR : 0 = le jeu, 1 PsychoV35, 2 Hable, 3 Reinhard (tonemap.comp)
+    int hdr_contrast = 100;       // contraste HDR en %, 50 à 150
     // Mode souris du jeu (hle_kbm.cpp) : la manette émulée devient une paire de Joy-Con 2 (svc_hid.cpp) et la souris
     // du PC devient le capteur souris du Joy-Con 2 droit, que le jeu suit dans son mode souris. Le clavier pilote
     // toujours la manette (keys) ; les boutons de la souris appuient sur des boutons de la manette (mouse_buttons).
@@ -261,6 +263,7 @@ inline const char* const kStylesManette[4] = {"auto", "playstation", "xbox", "ni
 // valeurs des clés left_stick_response et right_stick_response, dans l'ordre de stick::Reponse
 inline const char* const kReponsesStick[5] = {"original", "precise", "linear", "quick", "custom"};
 // valeurs des clés dlss et fsr, dans l'ordre de Settings::dlss et Settings::fsr
+inline const char* const kCourbesHdr[4] = {"game", "psychov", "hable", "reinhard"};   // Settings::hdr_tone_mapping
 inline const char* const kModesDlss[6] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
 inline const char* const kModesFsr[6] = {"off", "native", "quality", "balanced", "performance", "ultra_performance"};
 inline const char* const kModesMetalfx[5] = {"off", "native", "quality", "balanced", "performance"};

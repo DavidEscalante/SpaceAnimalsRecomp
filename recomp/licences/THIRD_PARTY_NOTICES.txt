@@ -207,6 +207,10 @@ recomp/runtime/third_party/stb_image.h: stb_image v2.32 by Sean Barrett and cont
 (https://github.com/nothings/stb), unmodified, MIT license or public domain, at your choice (both texts are at the end
 of the file). Only the Linux game uses it, to decode the icon of its window (recomp/runtime/os/present.cpp).
 
+recomp/runtime/os/tonemap.comp (and tonemap_spirv.h, compiled from it): its PsychoV35 function is ported to GLSL from
+src/shaders/tonemap/psychov/test35.hlsl of RenoDX by Carlos Lopez (https://github.com/clshortfuse/renodx), MIT license
+(RenoDX-LICENSE.txt).
+
 
 8. Linux packages (SpaceAnimalsRecomp-<version>-x86_64.AppImage, spaceanimalsrecomp_<version>_amd64.deb)
 ---------------------------------------------------------------------------------------------------------

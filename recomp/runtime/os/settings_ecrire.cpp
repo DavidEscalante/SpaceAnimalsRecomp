@@ -39,6 +39,8 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
         {"cutscene_bars", s.cutscene_bars ? "true" : "false"},
         {"hdr", s.hdr == Settings::HDR_OUI ? "true" : s.hdr == Settings::HDR_NON ? "false" : "auto"},
         {"hdr_peak", s.hdr_peak ? std::to_string(s.hdr_peak) : "auto"},
+        {"hdr_tone_mapping", kCourbesHdr[std::clamp(s.hdr_tone_mapping, 0, 3)]},
+        {"hdr_contrast", std::to_string(s.hdr_contrast)},
         {"volume", std::to_string(s.volume)},
         {"render_scale", std::to_string(s.render_scale)},
         {"dlss", kModesDlss[std::clamp(s.dlss, 0, 5)]},
