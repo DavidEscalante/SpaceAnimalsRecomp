@@ -121,7 +121,7 @@ void wait_until_ns(uint64_t) {}
 int divisor(int cap) {
     const double hz = refresh_hz();
     // the most frames per second that does not exceed the limit (2 % of tolerance: 143.9998 Hz is 144)
-    return hz > 0 && cap > 0 ? std::max(1, (int)std::ceil(hz / std::min(cap, 120) - 0.02)) : 1;   // le jeu s'arrête à 120
+    return hz > 0 && cap > 0 ? std::max(1, (int)std::ceil(hz / cap - 0.02)) : 1;
 }
 
 }  // namespace hos::scanline

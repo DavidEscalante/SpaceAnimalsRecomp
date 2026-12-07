@@ -28,6 +28,7 @@ constexpr int kEchelleMin = 67;
 #endif
 
 struct Settings {
+    static constexpr int HZ_UNLIMITED = 1000;   // refresh_rate = unlimited (macOS)
     int refresh_rate = 60;           // Hz de l'écran virtuel : 60, 90 ou 120 (30 à 240 acceptés)
     int resolution = 0;              // 0 = auto (d'après l'écran de l'hôte), sinon 720 / 1080 / 1440 / 2160
     bool native_resolution = true;   // rendu interne à la résolution de sortie (sinon 50 % + agrandissement)
@@ -263,6 +264,10 @@ inline const char* const kReponsesStick[5] = {"original", "precise", "linear", "
 inline const char* const kModesDlss[6] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
 inline const char* const kModesFsr[6] = {"off", "native", "quality", "balanced", "performance", "ultra_performance"};
 inline const char* const kModesMetalfx[5] = {"off", "native", "quality", "balanced", "performance"};
+// « out.desired_frame_time » donné au moteur : la durée d'image que son régulateur vise. 4 ms (250 images par seconde)
+// laisse l'écran virtuel fixer le rythme jusqu'à 240 Hz ; au-delà cette cible plafonnait le jeu à 250,0 images par seconde
+// (mesuré le 2026-12-07), donc une cible bien plus courte.
+inline float cible_moteur(int refresh_rate) { return refresh_rate > 240 ? 0.0005f : 0.004f; }
 
 const Settings& settings();
 void settings_init(int argc, char** argv);   // à appeler tôt dans main(), après l'ouverture du journal

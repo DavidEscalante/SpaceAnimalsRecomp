@@ -170,7 +170,7 @@ for the common ones; those that need a restart of the game are marked "needs res
 
 | Setting | What it does | Default |
 |---|---|---|
-| `refresh_rate = 120` | Target frame rate | 60 |
+| `refresh_rate = 120` | Target frame rate; any number from 30, or `unlimited` (`0`) | 60 |
 | `aspect_ratio = auto` | Fill a wider screen (`16:9`, `auto`, `21:9`…) | `16:9` |
 | `hud_edges = true` | Flight HUD out to the edges on a wider screen | `false` |
 | `cutscene_bars = false` | Remove the black bars in cutscenes | `true` |
@@ -258,8 +258,11 @@ mouse buttons** that do each action; after a gamepad button or a clear stick pus
 ### Frame rate limit and VSync
 
 **F1 → Graphics → Frame rate limit** sets the most frames per second the game runs at (60, 90 and 120 are the values
-tested for play; on Windows and Linux, from the next start). On macOS the slider stops at 120: in a test set to 144 the
-game stayed at 120.
+tested in play sessions; on Windows and Linux, from the next start). On macOS the slider goes up to 360, and its low end, one
+step below 30, is **Unlimited** (`refresh_rate = unlimited` or `0` in `recomp.ini`). The game's speed does not change with the frame
+rate: Corneria at 240 showed the same places and dialogue at the same times as at 120, and so did the title screen at
+about 290 fps (Unlimited). On the computer above, at 3440×1440, 144 averaged 136.5 fps in Corneria (117.8 at 120).
+The end credits above 120 are untested.
 
 On macOS the frame rate limit, the upscaling quality and the **render resolution** apply without restarting; the last
 two apply when the menu is closed.

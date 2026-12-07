@@ -83,7 +83,13 @@ const Texte TEXTES[] = {
     {"res_aide", "Taille de l'image que le jeu dessine. Auto : celle de votre écran.",
      "Size of the picture the game draws. Auto: your screen's."},
     {"hz", "Limite d'images par seconde", "Frame rate limit"},
+#ifdef __APPLE__
+    {"hz_aide", "Le jeu ne dépasse pas ce nombre d'images par seconde. Illimitée (tout à gauche) : aussi vite que la machine le peut.",
+     "The game runs at no more than this many frames per second. Unlimited (far left): as fast as the machine can."},
+    {"hz_illimite", "Illimitée", "Unlimited"},
+#else
     {"hz_aide", "Le jeu ne dépasse pas ce nombre d'images par seconde.", "The game runs at no more than this many frames per second."},
+#endif
     {"vsync", "Synchro verticale", "VSync"},
     {"vsync_aide", "Balayage (expérimental) : cache la déchirure en inversant l'image à un point fixe du balayage de l'écran. "
                    "La cadence devient une fraction entière de celle de l'écran.",
@@ -638,11 +644,20 @@ std::string minuscules(std::string s) {
         if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
     return s;
 }
+// curseur « limite d'images » : 30 à 360 images par seconde ; sur macOS un cran sous 30, « illimitée »
+#ifdef __APPLE__
+constexpr int kHzCurseur = 360, kHzIllimite = 29;
+int hz_en_curseur(int hz) { return hz >= Settings::HZ_UNLIMITED ? kHzIllimite : std::clamp(hz, 30, kHzCurseur); }
+int curseur_en_hz(int v) { return v <= kHzIllimite ? Settings::HZ_UNLIMITED : v; }
+#else
+int hz_en_curseur(int hz) { return std::clamp(hz, 30, 240); }
+int curseur_en_hz(int v) { return v; }
+#endif
 Choix choix_de(const Settings& s) {
     Choix c;
     c.plein_ecran = s.borderless;
     c.resolution = plus_proche(kResolutions, s.resolution);
-    c.hz = std::clamp(s.refresh_rate, 30, 240);
+    c.hz = hz_en_curseur(s.refresh_rate);
     c.vsync = s.scanline_sync;
     c.demarrage = s.start_screen;
     c.position = s.scanline_position;
@@ -687,7 +702,7 @@ Choix choix_de(const Settings& s) {
 void vers(const Choix& c, Settings& s) {
     s.borderless = c.plein_ecran != 0;
     s.resolution = kResolutions[c.resolution];
-    s.refresh_rate = c.hz;
+    s.refresh_rate = curseur_en_hz(c.hz);
     s.scanline_sync = c.vsync != 0;
     s.start_screen = c.demarrage != 0;
     s.scanline_position = c.position;
@@ -733,7 +748,12 @@ std::string tx_res(int v) {
     if (!v) return T("res_auto");
     return std::to_string(kResolutions[v]) + (kResolutions[v] == 2160 ? "p (4K)" : "p");
 }
-std::string tx_hz(int v) { return std::to_string(v); }
+std::string tx_hz(int v) {
+#ifdef __APPLE__
+    if (v <= kHzIllimite) return T("hz_illimite");
+#endif
+    return std::to_string(v);
+}
 std::string tx_vsync(int v) { return T(v ? "vsync_balayage" : "non"); }
 std::string tx_position(int v) { return std::to_string(v); }
 // taille de la 3D à cette échelle (1 = 100 %) avec la résolution choisie dans le menu, arrondie comme le moteur
@@ -807,7 +827,13 @@ void ap_vib(int v) { settings_vivants().vibration = v; }
 // Sans relancer (2026-12-05). La cadence est relue à chaque image ; le rendu 3D est une variable du moteur
 // (live.cpp). Rendu 3D : appliqué une fois la valeur posée ou à la fermeture (le moteur refait ses images à chaque taille). Écran de
 // démarrage : rien à faire, le jeu n'est pas lancé et relira recomp.ini.
-void ap_hz(int v) { settings_vivants().refresh_rate = v; }
+void ap_hz(int v) {
+    settings_vivants().refresh_rate = curseur_en_hz(v);
+#ifdef __APPLE__
+    // la cible du moteur suit : sans elle, passer au-delà de 240 en jeu restait plafonné à 250 jusqu'au lancement suivant
+    hos::live::set_float("out.desired_frame_time", cible_moteur(curseur_en_hz(v)));
+#endif
+}
 int g_echelle_a_faire = 0;
 void ap_echelle(int v) {
     if (!g_demarrage) g_echelle_a_faire = v;
@@ -908,12 +934,12 @@ void lignes_init() {
 #endif
     {   // limite d'images par seconde
 #ifdef __APPLE__
-        const int haut = std::max(120, g_c.hz);   // essai à 144 (2026-12-04) : le jeu reste à 120 images par seconde
+        const int bas = kHzIllimite, haut = kHzCurseur;   // (le « 120 au plus » du 2026-12-04 : fenêtres cachées seulement)
 #else
         const int haut = std::max(240, g_c.hz);
 #endif
 #ifdef __APPLE__
-        Ligne l{V_GRAPHISMES, G_CURSEUR, "hz", &Choix::hz, 30, haut, 1, tx_hz, false, "refresh_rate", ap_hz};
+        Ligne l{V_GRAPHISMES, G_CURSEUR, "hz", &Choix::hz, bas, haut, 1, tx_hz, false, "refresh_rate", ap_hz};
 #else
         Ligne l{V_GRAPHISMES, G_CURSEUR, "hz", &Choix::hz, 30, haut, 1, tx_hz, true, "refresh_rate"};
 #endif
@@ -1184,7 +1210,10 @@ void enregistrer() {
         if (g_cles.count(groupe)) lignes.push_back(l);
     }
     const bool ok = settings_enregistrer(lignes);
-    logf("menu", "%zu setting(s) %s %s", lignes.size(), ok ? "written to" : "could NOT be written to", settings().file.c_str());
+    std::string quoi;   // les valeurs écrites : un changement non voulu se retrouve dans le journal
+    for (const auto& l : lignes) quoi += (quoi.empty() ? "" : ", ") + l.first + " = " + l.second;
+    logf("menu", "%zu setting(s) %s %s: %s", lignes.size(), ok ? "written to" : "could NOT be written to", settings().file.c_str(),
+         quoi.c_str());
     if (ok) g_cles.clear();
 }
 
@@ -2013,6 +2042,9 @@ Vu voir_ligne(const Ligne& l, bool confirme) {
     Vu v;
     v.genre = l.genre;
     v.large = l.v == &Choix::echelle || l.v == &Choix::hdr_pic;
+#ifdef __APPLE__
+    v.large = v.large || l.v == &Choix::hz;   // « Unlimited » ne tient pas dans la place d'un nombre
+#endif
     v.nom = T(l.nom);
     v.aide = T((std::string(l.nom) + "_aide").c_str());
     if (l.v) {
@@ -2063,7 +2095,7 @@ Vu voir_ligne(const Ligne& l, bool confirme) {
     // cadence réelle avec la synchronisation par balayage
     if ((l.v == &Choix::vsync || l.v == &Choix::hz) && g_c.vsync && scanline::refresh_hz() > 0) {
         const double ecran = scanline::refresh_hz();
-        v.aide += std::string(" ") + T("vsync_cadence") + std::to_string((int)std::lround(ecran / scanline::divisor(g_c.hz))) +
+        v.aide += std::string(" ") + T("vsync_cadence") + std::to_string((int)std::lround(ecran / scanline::divisor(curseur_en_hz(g_c.hz)))) +
                   T("vsync_cadence_2") + std::to_string((int)std::lround(ecran)) + " Hz.";
     }
     if (l.genre == G_PAGE && l.ouvre == V_CLAVIER) v.valeur = T(defaut_clavier() ? "defaut" : "perso_f");

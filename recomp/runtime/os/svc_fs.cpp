@@ -162,7 +162,11 @@ struct Romfs {
 #endif
                     // entrées ajoutées : cadence, réglages PC (recomp_cvars), puis RECOMP_CVARS="nom=valeur;..."
                     std::vector<std::pair<std::string, std::string>> add;
-                    if (txt.find("out.desired_frame_time") == std::string::npos) add.push_back({"out.desired_frame_time", "0.004"});
+                    if (txt.find("out.desired_frame_time") == std::string::npos) {
+                        char cible[16];
+                        snprintf(cible, sizeof cible, "%g", cible_moteur(settings().refresh_rate));
+                        add.push_back({"out.desired_frame_time", cible});
+                    }
                     for (auto& kv : recomp_cvars()) add.push_back(kv);
                     if (const char* e = getenv("RECOMP_CVARS")) {
                         std::string all = e;

@@ -2852,7 +2852,7 @@ bool ft_enabled() {
     static const bool on = getenv("RECOMP_PERF") || gpu_profile_auto();
     return on;
 }
-double frame_budget_ms() { return 1000.0 / std::max(1, settings().refresh_rate); }
+double frame_budget_ms() { return 1000.0 / std::clamp(settings().refresh_rate, 1, 360); }   // unlimited : budget de 360 Hz
 void ft_collect(Vk::Slot& s) {
     if (!s.ft_written) return;
     s.ft_written = false;

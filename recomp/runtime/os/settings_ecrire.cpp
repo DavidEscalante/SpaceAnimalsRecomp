@@ -32,7 +32,7 @@ bool ligne_de(const std::string& ligne, const std::string& cle) {
 
 std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings& s) {
     std::vector<std::pair<std::string, std::string>> v = {
-        {"refresh_rate", std::to_string(s.refresh_rate)},
+        {"refresh_rate", s.refresh_rate >= Settings::HZ_UNLIMITED ? std::string("unlimited") : std::to_string(s.refresh_rate)},
         {"resolution", s.resolution ? std::to_string(s.resolution) : "auto"},
         {"aspect_ratio", s.aspect_w <= 0 || s.aspect_h <= 0 ? std::string("auto")
                                                             : std::to_string(s.aspect_w) + ":" + std::to_string(s.aspect_h)},

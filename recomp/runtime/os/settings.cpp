@@ -33,6 +33,8 @@ const char* const kTemplate = R"(; Réglages de recomp_main.exe, lus à chaque l
 [display]
 ; Fréquence d'images en Hz : 60, 90 ou 120 (30 à 240 acceptés, autres valeurs non testées).
 ; Le jeu se cale sur un écran virtuel à cette fréquence ; la simulation n'est pas accélérée.
+; macOS : jusqu'à 1000, ou unlimited ou 0 (aussi vite que la machine le peut).
+; macOS: up to 1000, or unlimited or 0 (as fast as the machine can).
 refresh_rate = 60
 
 ; Résolution de sortie : auto (d'après l'écran principal), 720, 1080, 1440 ou 2160.
@@ -375,7 +377,15 @@ bool parse_int(const std::string& v, long* out) {   // tolère un suffixe (« 90
 }
 bool parse_refresh(const std::string& v, int* out) {
     long n;
-    if (!parse_int(v, &n) || n < 30 || n > 240) return false;
+#ifdef __APPLE__
+    // unlimited : l'écran virtuel annonce 1000 Hz, le jeu va aussi vite que la machine le peut (essayé le 2026-12-07)
+    const std::string t = lower(trim(v));
+    if (t == "unlimited" || t == "0") { *out = Settings::HZ_UNLIMITED; return true; }
+    const long haut = Settings::HZ_UNLIMITED;
+#else
+    const long haut = 240;
+#endif
+    if (!parse_int(v, &n) || n < 30 || n > haut) return false;
     *out = (int)n;
     return true;
 }
@@ -1125,8 +1135,13 @@ void settings_init(int argc, char** argv) {
                  s.vertex_buffers_vram_mb);
         }
     }
+#ifdef __APPLE__
+    if (s.refresh_rate > 240 && s.refresh_rate < Settings::HZ_UNLIMITED)
+        HLOG("cfg", "%d Hz: untested value (game speed checked up to 240 Hz)", s.refresh_rate);
+#else
     if (s.refresh_rate != 60 && s.refresh_rate != 90 && s.refresh_rate != 120)
         HLOG("cfg", "%d Hz: untested value (60, 90 and 120 Hz are verified)", s.refresh_rate);
+#endif
 }
 
 }  // namespace hos
