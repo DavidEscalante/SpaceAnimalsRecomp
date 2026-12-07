@@ -28,9 +28,10 @@ This is not an official release. Whether it goes into the original project is be
 In short: the game runs natively on an Intel Mac with an AMD card, close to 120 fps in gameplay (cutscenes are less
 even), and plays with a controller, a keyboard or a mouse. You build it yourself from your own copy.
 
-- **Up to 120 fps** at the screen's own resolution (3440×1440 tested), with no upscaler: 116.8 fps on average over
+- **Close to 120 fps** at the screen's own resolution (3440×1440 tested), with no upscaler: 116.8 fps on average over
   127 minutes of normal play, and 115.7 to 118.9 over twelve Challenge maps. Details and charts in
-  [Performance](#performance).
+  [Performance](#performance). The [frame rate limit](#frame-rate-limit-and-vsync) can also go higher, up to 360 or
+  Unlimited.
 - **Ultrawide:** a full-width picture, an optional flight HUD at the screen edges, a centred loading screen and mission
   report, and planets that keep their proportions in the opening scenes.
 - **Upscalers if you want them:** Apple's MetalFX and AMD's FSR 3.1, with a render resolution from 50% to 100%.
@@ -265,7 +266,7 @@ about 290 fps (Unlimited). On the computer above, at 3440×1440, 144 averaged 13
 The end credits above 120 are untested.
 
 On macOS the frame rate limit, the upscaling quality and the **render resolution** apply without restarting; the last
-two apply when the menu is closed.
+two take effect half a second after the last change.
 
 **VSync → Scanline** (experimental, off by default) follows the idea of
 [RTSS Scanline Sync](https://forums.blurbusters.com/viewtopic.php?t=4916): vertical sync stays off, and each frame is
