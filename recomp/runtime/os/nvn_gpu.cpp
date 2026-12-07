@@ -7,6 +7,7 @@
 // travail Vulkan soumis avant ce FenceSync. Le thread GPU soumet sans attendre (vkr::flush_async) ; le fil
 // de complétion de vk_render.cpp signale le sync quand le sémaphore chronologique atteint la soumission.
 #ifdef _WIN32
+#include <algorithm>
 #include <windows.h>
 #else
 #include "plat_linux.h"
@@ -36,6 +37,7 @@ struct SyncState {
 };
 std::mutex g_sync_lk;
 std::condition_variable g_sync_cv;
+std::vector<uint64_t> g_sync_attendus;   // clôtures attendues sur g_sync_cv (sous g_sync_lk) : signal_done ne réveille que pour elles
 std::unordered_map<uint64_t, SyncState> g_syncs;   // adresse de l'objet NVNsync → état
 
 struct Item {
@@ -54,7 +56,7 @@ std::deque<uint64_t> g_disp;   // vblanks d'affichage prévus (images présenté
 uint64_t g_last_vb = 0;
 std::once_flag g_started;
 // RECOMP_PERF : temps cumulés (µs) depuis le dernier rapport
-std::atomic<uint64_t> g_t_sync{0}, g_t_acq{0}, g_t_busy{0}, g_t_flush{0}, g_n_sync{0}, g_n_flush{0};
+std::atomic<uint64_t> g_t_sync{0}, g_t_acq{0}, g_t_busy{0}, g_t_cpu{0}, g_s_busy{0}, g_s_cpu{0}, g_t_flush{0}, g_n_sync{0}, g_n_flush{0};
 inline uint64_t now_us() {
     return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
                std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -100,7 +102,9 @@ void signal_done(uint64_t sync, bool force) {
     auto& s = g_syncs[sync];
     if (force) s.done = s.want;
     else if (s.done < s.want) s.done++;
-    g_sync_cv.notify_all();
+    // 2026-12-06 : une diffusion par clôture (≈ 200 par image) coûtait ≈ 8 % du fil du GPU dans la ville de Corneria
+    // alors que presque personne n'attend ; le prédicat est lu sous g_sync_lk, un fil qui s'apprête à attendre le voit
+    if (std::find(g_sync_attendus.begin(), g_sync_attendus.end(), sync) != g_sync_attendus.end()) g_sync_cv.notify_all();
 }
 
 void run_item(Item& it) {
@@ -208,9 +212,13 @@ void gpu_thread() {
             g_gpu_phase.store("translating the game's graphics commands");
         }
         uint64_t t0 = now_us();
+        const uint64_t c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);   // temps processeur réel de ce fil (RECOMP_PERF)
         run_item(it);
         const uint64_t dt = now_us() - t0;
         g_t_busy += dt;
+        const uint64_t cpu_us = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - c0) / 1000;
+        g_t_cpu += cpu_us;
+        g_s_busy += dt, g_s_cpu += cpu_us;   // ligne « second » (toujours comptés, lus par second_take)
         static std::atomic<uint64_t> par_type[7], nb_type[7];   // RECOMP_PERF : temps occupé par type d'élément
         if (it.k >= 0 && it.k < 7) par_type[it.k] += dt, nb_type[it.k]++;
         if (it.k == Item::Present && getenv("RECOMP_PERF") && it.b % 120 == 0) {
@@ -225,8 +233,8 @@ void gpu_thread() {
                  par_type[5].exchange(0) / 120e3, par_type[6].exchange(0) / 120e3);
             nb_type[5] = nb_type[6] = 0;
             perf_report_ops();
-            HLOG("perf", "GPU thread: busy %.2f ms/frame (including flushes %.2f, %llu), syncs awaited %.2f ms/frame (%llu), acquire %.2f ms/frame",
-                 g_t_busy.exchange(0) / 120e3, g_t_flush.exchange(0) / 120e3, (unsigned long long)g_n_flush.exchange(0),
+            HLOG("perf", "GPU thread: busy %.2f ms/frame (of which running on a core %.2f), (including flushes %.2f, %llu), syncs awaited %.2f ms/frame (%llu), acquire %.2f ms/frame",
+                 g_t_busy.exchange(0) / 120e3, g_t_cpu.exchange(0) / 120e3, g_t_flush.exchange(0) / 120e3, (unsigned long long)g_n_flush.exchange(0),
                  g_t_sync.exchange(0) / 120e3, (unsigned long long)g_n_sync.exchange(0), g_t_acq.exchange(0) / 120e3);
         }
         {
@@ -255,6 +263,12 @@ void sync_reset(uint64_t sync) {
     std::lock_guard<std::mutex> lk(g_sync_lk);
     g_syncs[sync] = SyncState{};
 }
+// Temps du fil du GPU depuis le dernier appel (µs) : occupé, et sur un cœur
+void gpu_second_take(uint64_t* busy_us, uint64_t* cpu_us) {
+    *busy_us = g_s_busy.exchange(0);
+    *cpu_us = g_s_cpu.exchange(0);
+}
+
 void sync_signal_now(uint64_t sync) { signal_done(sync, true); }
 void sync_fence_executed(uint64_t sync) { signal_done(sync, false); }
 int sync_wait(uint64_t sync, int64_t timeout_ns) {   // NVNsyncWaitResult
@@ -267,6 +281,11 @@ int sync_wait(uint64_t sync, int64_t timeout_ns) {   // NVNsyncWaitResult
     if (timeout_ns == 0) return 2;
     uint64_t t0 = now_us();
     struct Acc { uint64_t t0; ~Acc() { g_t_sync += now_us() - t0, g_n_sync++; } } acc{t0};
+    struct Att {   // sous le verrou (réacquis au retour de l'attente)
+        uint64_t k;
+        explicit Att(uint64_t s) : k(s) { g_sync_attendus.push_back(k); }
+        ~Att() { g_sync_attendus.erase(std::find(g_sync_attendus.begin(), g_sync_attendus.end(), k)); }
+    } att(sync);
     if (timeout_ns < 0 || (uint64_t)timeout_ns > 3600ull * 1000000000ull) {
         g_sync_cv.wait(lk, ready);
         return 1;   // CONDITION_SATISFIED

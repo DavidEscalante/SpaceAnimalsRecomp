@@ -26,6 +26,7 @@
 #include "plat_linux.h"
 #include <dlfcn.h>
 #include <signal.h>
+#include <dlfcn.h>
 #ifndef __APPLE__
 #include <sys/sysinfo.h>
 #endif
@@ -660,6 +661,7 @@ uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
 }
 
 bool ubo_vram();   // RECOMP_UBO_VRAM (plus bas, près de ring_take)
+bool ubo_managed();   // RECOMP_UBO_VRAM=1 : anneau « managed » ; =2 : copie dans un anneau partagé (essai)
 bool make_buffer(uint64_t size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBuffer* b,
                  VkDeviceMemory* m) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -765,7 +767,7 @@ bool create_swapchain(HWND hwnd, VkSwapchainKHR old = VK_NULL_HANDLE) {
             if (pm == VK_PRESENT_MODE_MAILBOX_KHR && !getenv("RECOMP_HOST_FIFO")) ci.presentMode = pm;
 #ifdef __APPLE__
         // macOS (MoltenVK) : pas de MAILBOX ; en FIFO, l'acquisition d'une image attendait le balayage de l'écran
-        // jusqu'à 200 ms par image (2026-11-28, Hackintosh : écran annoncé à 0 Hz) pour 5,6 ms de travail du GPU.
+        // jusqu'à 200 ms par image (2026-11-28 : écran annoncé à 0 Hz) pour 5,6 ms de travail du GPU.
         // IMMEDIATE et trois images : la cadence reste celle de l'écran virtuel du jeu (frame pacing).
         // RECOMP_HOST_FIFO=1 : synchronisation verticale de l'écran (si l'image se déchire).
         if (ci.presentMode == VK_PRESENT_MODE_FIFO_KHR && !getenv("RECOMP_HOST_FIFO"))
@@ -1456,10 +1458,10 @@ bool init(HWND hwnd) {
         cai.commandBufferCount = 1;
         VKCHK(vkAllocateCommandBuffers(g.dev, &cai, &s.cb));
         VKCHK(vkCreateSemaphore(g.dev, &sci, nullptr, &s.sem_acq));
-        if (ubo_vram()) g.ringsize = 128ull << 20;
+        if (ubo_vram()) g.ringsize = (getenv("RECOMP_UBO_RING_MB") ? std::strtoull(getenv("RECOMP_UBO_RING_MB"), nullptr, 10) : 128ull) << 20;
         if (!make_buffer(g.ringsize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                         ubo_vram() ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+                         ubo_managed() ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
                                     : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                          &s.ring, &s.ringmem))
             return false;
@@ -1797,14 +1799,20 @@ uint64_t g_banques_gen = 1;
 // en mémoire vidéo (scratchpad sysrd).
 bool ubo_vram() {
 #ifdef __APPLE__
-    // macOS : par défaut (2026-12-06). Les constantes du jeu (tables de lumières des bâtiments de Corneria, banques 8 à
-    // 10) lues dans la RAM du PC à travers le PCIe coûtaient 3 fois plus au GPU dans la ville de Corneria (13-15 ms
-    // contre 4,3-4,8 ms) et mettaient l'Andross dans son état lent (24-29 i/s) à presque chaque lancement d'essai
-    // (3 lancements sur 3 à 120 i/s avec, 3 sur 3 lents sans). RECOMP_UBO_VRAM=0 : comme avant.
-    static const bool on = !(getenv("RECOMP_UBO_VRAM") && *getenv("RECOMP_UBO_VRAM") == '0');
+    // macOS : désactivé par défaut (2026-12-06, le soir). Activé le matin d'après des essais scriptés et cachés (la ville
+    // de Corneria : 4,3-4,8 ms de carte contre 13-15 ; l'Andross à 120 i/s en 3 lancements sur 3 contre 24-29 i/s), mais
+    // dans de vraies parties la copie est plus lente : 99 s de Corneria, 101,6 i/s avec la copie (9 à 12,6 ms de carte,
+    // 24 s avec une image de plus de 30 ms) contre 117,6 sans (3 à 5,6 ms, 2 s). Essais visibles du 2026-12-06 : c'est la
+    // taille de l'anneau (128 Mo, pour ~2 Mo utiles par soumission) qui coûte, pas la mémoire managed ; à 4, 8 ou 16 Mo la
+    // copie égale l'absence de copie. RECOMP_UBO_VRAM=1 : la copie (anneau managed), =2 : anneau partagé, RECOMP_UBO_RING_MB=n : taille.
+    static const bool on = getenv("RECOMP_UBO_VRAM") && (*getenv("RECOMP_UBO_VRAM") == '1' || *getenv("RECOMP_UBO_VRAM") == '2');
 #else
-    static const bool on = getenv("RECOMP_UBO_VRAM") && *getenv("RECOMP_UBO_VRAM") == '1';
+    static const bool on = getenv("RECOMP_UBO_VRAM") && (*getenv("RECOMP_UBO_VRAM") == '1' || *getenv("RECOMP_UBO_VRAM") == '2');
 #endif
+    return on;
+}
+bool ubo_managed() {   // =2 (essai) : la même copie, mais dans un anneau partagé (mémoire système cohérente, sans envoi)
+    static const bool on = getenv("RECOMP_UBO_VRAM") && *getenv("RECOMP_UBO_VRAM") == '1';
     return on;
 }
 uint64_t g_ring_haut = 0;   // fin de la partie écrite de l'anneau depuis le début de l'enregistrement (envoi au GPU)
@@ -1828,22 +1836,46 @@ uint64_t ring_take(uint64_t n) {
 // ses tampons uniformes sur 256 octets, cas non observé) : instantané dans l'anneau.
 bool bank_from_guest(uint64_t addr, uint64_t size, VkDescriptorBufferInfo* bi) {
     size = std::min<uint64_t>(std::max<uint64_t>(size, 16), g.ubo_max);
+    // Mémo direct (2026-12-06) : un dessin lie une dizaine de banques, dont la plupart sont celles du dessin précédent
+    // (constantes de la scène, de la lumière). Chaque lecture faisait find_pool puis une recherche dans `copies`
+    // (30 000 appels par image dans la ville de Corneria, ≈ 2 ms du fil du GPU). Une copie déjà faite dans cet
+    // enregistrement (même génération) est rendue telle quelle : même résultat que `copies`, sans les deux recherches.
+    // RECOMP_NO_BANK_MEMO=1 : comme avant.
+    struct Memo { uint64_t addr = 0, size = 0, gen = 0, off = 0; };
+    static Memo memo[256];
+    static const bool sans_memo = getenv("RECOMP_NO_BANK_MEMO") != nullptr;
+    const bool vram = ubo_vram() && !sans_memo;
+    Memo& mm = memo[((addr >> 8) ^ (addr >> 16) ^ size) & 255];
+    if (vram && mm.gen == g_banques_gen && mm.addr == addr && mm.size == size) {
+        *bi = {g.ring, mm.off, size};
+        return true;
+    }
     VkBuffer b;
     uint64_t o;
     if (!find_pool(addr, size, &b, &o)) return false;
     if (ubo_vram()) {
-        static std::unordered_map<uint64_t, uint64_t> copies;   // (adresse, taille) → décalage dans l'anneau
-        static uint64_t copies_gen = 0;
-        if (copies_gen != g_banques_gen) copies.clear(), copies_gen = g_banques_gen;
-        const uint64_t cle = addr * 131 + size;
-        auto it = copies.find(cle);
-        if (it == copies.end()) {
-            const uint64_t off = ring_take(size);
-            if (copies_gen != g_banques_gen) copies.clear(), copies_gen = g_banques_gen;   // l'anneau a rebouclé
-            memcpy(g.ringptr + off, (const void*)addr, size);
-            it = copies.emplace(cle, off).first;
+        // Table plate à sondage linéaire, estampillée par la génération (2026-12-06) : l'unordered_map d'avant allouait un
+        // nœud par copie et les libérait à chaque génération ; le verrou du tas se disputait avec les autres fils
+        // (≈ 1 ms par image dans la ville). Une entrée d'une autre génération est libre ; table pleine : la copie est
+        // refaite (même contenu, nouveau décalage), jamais un résultat faux.
+        struct Ent { uint64_t addr, size, gen, off; };
+        static Ent tab[1 << 14];
+        constexpr unsigned MASQUE = (1u << 14) - 1, SONDES = 12;
+        const uint64_t gen0 = g_banques_gen;
+        const unsigned h0 = (unsigned)(((addr * 0x9E3779B97F4A7C15ull) ^ (size * 0xC2B2AE3D27D4EB4Full)) >> 50);
+        Ent* e = nullptr;
+        for (unsigned k = 0; k < SONDES; k++) {
+            Ent& c = tab[(h0 + k) & MASQUE];
+            if (c.gen != gen0) { e = &c; break; }   // libre
+            if (c.addr == addr && c.size == size) { *bi = {g.ring, c.off, size}; mm = {addr, size, gen0, c.off}; return true; }
         }
-        *bi = {g.ring, it->second, size};
+        const uint64_t off = ring_take(size);
+        memcpy(g.ringptr + off, (const void*)addr, size);
+        const uint64_t gen1 = g_banques_gen;   // l'anneau a peut-être rebouclé : la génération a changé, la table est vide
+        if (!e || gen1 != gen0) e = &tab[h0 & MASQUE];
+        *e = {addr, size, gen1, off};
+        *bi = {g.ring, off, size};
+        mm = {addr, size, gen1, off};
         return true;
     }
     if (o % g.ubo_align == 0) {
@@ -2808,6 +2840,7 @@ struct FtAcc {
     int n = 0, slow = 0;
 };
 FtAcc g_ft;                    // fenêtre de la ligne [perf]
+std::atomic<uint64_t> g_s_card_us{0}, g_s_card_n{0};   // fenêtre de la ligne « second »
 double g_ft_cur = 0;           // image en cours de bilan
 double g_ft_last = 0;          // dernière image complète (ms GPU)
 uint64_t g_ft_last_frame = 0;  // son numéro
@@ -2831,6 +2864,7 @@ void ft_collect(Vk::Slot& s) {
     if (!s.ft_present) return;
     g_ft_last = g_ft_cur, g_ft_last_frame = s.ft_frame, g_ft_cur = 0;
     g_ft.sum += g_ft_last, g_ft.mx = std::max(g_ft.mx, g_ft_last), g_ft.n++;
+    g_s_card_us += (uint64_t)(g_ft_last * 1000.0), g_s_card_n++;   // ligne « second »
     if (g_ft_last > frame_budget_ms()) g_ft.slow++;
 }
 // en tête d'enregistrement, l'emplacement étant fini sur le GPU (begin_frame)
@@ -6614,7 +6648,7 @@ uint64_t submit_cb(const char* where, VkSemaphore wait_bin = VK_NULL_HANDLE, VkS
     si.pCommandBuffers = &g.cb;
     si.signalSemaphoreCount = signal_bin ? 2 : 1;
     si.pSignalSemaphores = sig;
-    if (ubo_vram() && g_ring_haut) {   // anneau « managed » : la partie écrite part en mémoire vidéo avant le travail
+    if (ubo_managed() && g_ring_haut) {   // anneau « managed » : la partie écrite part en mémoire vidéo avant le travail
         VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
         mr.memory = s.ringmem;
         mr.offset = 0;
@@ -10909,6 +10943,16 @@ bool present(uint64_t texkey, uint64_t frame, const int32_t* crop, uint64_t flip
     return true;
 }
 
+void second_take(SecondRender* o);
+void second_take(SecondRender* o) {
+    uint64_t busy = 0, cpu = 0;
+    nvn::gpu_second_take(&busy, &cpu);
+    o->busy_ms = busy / 1000.0, o->cpu_ms = cpu / 1000.0;
+    o->draws = g_dn.exchange(0);
+    o->passes = g_passes_perf.exchange(0);
+    o->card_ms = g_s_card_us.exchange(0) / 1000.0;
+    o->card_n = g_s_card_n.exchange(0);
+}
 }  // namespace vkr
 
 // Menu en jeu (menu.h) : la technique en service, dite sous les lignes de l'onglet Graphismes
@@ -10918,4 +10962,5 @@ std::string menu::hote::technique() {
     return d && *d ? d : dlss::technique();
 }
 
+void render_second_take(SecondRender* o) { vkr::second_take(o); }
 }  // namespace hos

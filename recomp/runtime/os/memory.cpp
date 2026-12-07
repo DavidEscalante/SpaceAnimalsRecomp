@@ -1499,6 +1499,9 @@ void mem_decommit(uint64_t addr, uint64_t size) {
 // VirtualQuery sous Linux).
 namespace {
 std::shared_mutex g_engage_lk;
+// Génération des plages engagées : augmentée (sous le verrou exclusif) à chaque retrait. Le cache par fil de mem_valid
+// ne vaut que pour une génération : un ajout ne rend jamais valide une plage qu'on a jugée valide, seul un retrait le fait.
+std::atomic<uint64_t> g_engage_gen{1};
 std::map<uint64_t, uint64_t> g_engage;   // début → fin des plages engagées (pages entières, disjointes, fusionnées)
 std::mutex g_epingle_mx;
 std::map<std::pair<uint64_t, uint64_t>, int> g_epingles;
@@ -1518,6 +1521,7 @@ void engage_ajouter(uint64_t a, uint64_t b) {   // verrou exclusif tenu
 }
 
 void engage_retirer(uint64_t a, uint64_t b) {   // verrou exclusif tenu
+    g_engage_gen.fetch_add(1);
     auto it = g_engage.upper_bound(a);
     if (it != g_engage.begin()) --it;
     while (it != g_engage.end() && it->first < b) {
@@ -1639,6 +1643,7 @@ void mem_decommit(uint64_t addr, uint64_t size) {
         }
         std::sort(pins.begin(), pins.end());
         std::unique_lock<std::shared_mutex> lk(g_engage_lk);
+        g_engage_gen.fetch_add(1);   // avant que les pages ne soient reprises : les caches de mem_valid ne servent plus
         uint64_t c = a;
         auto rendre = [](uint64_t s, uint64_t e) {
             // nouvelle projection anonyme sans accès à la même place : la RAM des pages est rendue, elles se reliront
@@ -1675,15 +1680,34 @@ bool mem_valid(uint64_t addr, uint64_t size) {
             if (msync((void*)p, 0x1000, MS_ASYNC) && errno == ENOMEM) return false;
         return true;
     }
+    // Cache par fil des plages engagées déjà vues (2026-12-06). std::shared_mutex de libc++ est un mutex ordinaire :
+    // chaque lecture le prenait deux fois, et le fil de dessin et le fil du jeu se l'arrachaient (un tiers du temps
+    // du fil de dessin dans la ville de Corneria, mesuré par échantillonnage). Une plage engagée ne cesse d'être
+    // valide qu'à un retrait, qui change la génération.
+    struct Cache {
+        uint64_t gen = 0, s[4] = {}, e[4] = {};
+        unsigned suivant = 0;
+    };
+    static thread_local Cache cache;
+    const uint64_t gen = g_engage_gen.load(std::memory_order_acquire);
+    if (cache.gen == gen) {
+        for (int i = 0; i < 4; i++)
+            if (addr >= cache.s[i] && end <= cache.e[i]) return true;
+    }
     std::shared_lock<std::shared_mutex> lk(g_engage_lk);
-    uint64_t a = addr;
+    uint64_t a = addr, ds = 0, de = 0;
     while (a < end) {
         auto it = g_engage.upper_bound(a);
         if (it == g_engage.begin()) return false;
         --it;
         if (it->second <= a) return false;
+        if (a == addr) ds = it->first, de = it->second;
         a = it->second;
     }
+    // la plage contiguë qui contient le début de la demande (celles de la carte sont fusionnées) ; génération lue avant
+    // la recherche : un retrait survenu depuis la rend déjà périmée
+    if (cache.gen != gen) cache = Cache{gen, {}, {}, 0};
+    if (de >= end) cache.s[cache.suivant & 3] = ds, cache.e[cache.suivant & 3] = de, cache.suivant++;
     return true;
 }
 #endif  // _WIN32

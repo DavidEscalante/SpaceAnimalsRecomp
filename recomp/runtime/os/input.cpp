@@ -552,6 +552,100 @@ uint64_t key_script_buttons(uint64_t ms) {
     return held;
 }
 
+// Enregistrement et relecture de la manette (2026-12-06).
+// RECOMP_INPUT_RECORD=fichier : chaque changement de l'état envoyé au jeu (boutons, sticks) est noté avec le numéro
+//   de l'image présentée : « image boutons(hex) lx ly rx ry manette ms ». Un fichier de quelques ko par partie.
+// RECOMP_INPUT_REPLAY=fichier : l'état noté remplace l'état lu (manette, clavier, souris), à la même image ; la
+//   fenêtre n'a pas besoin du focus. Le jeu reçoit alors les mêmes entrées aux mêmes images qu'à l'enregistrement.
+HostPad enregistrer_ou_rejouer(HostPad p) {
+    struct Ent { uint64_t image, boutons; int32_t lx, ly, rx, ry; bool manette; uint64_t ms; };
+    static std::mutex mx;
+    static const char* const f_rec = getenv("RECOMP_INPUT_RECORD");
+    static const char* const f_rej = getenv("RECOMP_INPUT_REPLAY");
+    static const std::vector<Ent> rej = [] {
+        std::vector<Ent> v;
+        if (!f_rej || !*f_rej) return v;
+        FILE* f = fopen(f_rej, "r");
+        if (!f) {
+            HLOG("input", "RECOMP_INPUT_REPLAY: cannot open %s", f_rej);
+            return v;
+        }
+        char l[256];
+        while (fgets(l, sizeof l, f)) {
+            if (l[0] == '#') continue;
+            unsigned long long im = 0, bt = 0, ms = 0;
+            int lx = 0, ly = 0, rx = 0, ry = 0, mn = 0;
+            if (sscanf(l, "%llu %llx %d %d %d %d %d %llu", &im, &bt, &lx, &ly, &rx, &ry, &mn, &ms) >= 6)
+                v.push_back({im, bt, lx, ly, rx, ry, mn != 0, ms});
+        }
+        fclose(f);
+        HLOG("input", "RECOMP_INPUT_REPLAY: %zu states from %s (last at frame %llu)", v.size(), f_rej,
+             v.empty() ? 0ull : (unsigned long long)v.back().image);
+        return v;
+    }();
+    std::lock_guard<std::mutex> lk(mx);
+    uint64_t image = gfx_frame_count();
+    if (f_rej && *f_rej) {
+        static size_t i = 0;
+        static bool fini = false;
+        // RECOMP_INPUT_REPLAY_SHIFT_MS=n : relecture selon l'horloge (ms depuis la première lecture + n) au lieu du
+        // numéro d'image ; sert à rejouer le vol d'une partie dans une scène lancée directement (-level)
+        static const char* const e_dec = getenv("RECOMP_INPUT_REPLAY_SHIFT_MS");
+        static const uint64_t t_prem = GetTickCount64();
+        const uint64_t ms_now = GetTickCount64() - t_prem + (e_dec ? (uint64_t)atoll(e_dec) : 0);
+        if (e_dec) {
+            while (i + 1 < rej.size() && rej[i + 1].ms <= ms_now) i++;
+            if (rej.empty() || rej[i].ms > ms_now) {
+                HostPad n;
+                n.xinput = p.xinput;
+                return n;
+            }
+            HostPad n;
+            n.buttons = rej[i].boutons, n.lx = rej[i].lx, n.ly = rej[i].ly, n.rx = rej[i].rx, n.ry = rej[i].ry;
+            n.xinput = rej[i].manette;
+            return n;
+        }
+        while (i + 1 < rej.size() && rej[i + 1].image <= image) i++;
+        if (rej.empty() || rej[i].image > image) {   // avant le premier état noté : rien d'appuyé
+            HostPad n;
+            n.xinput = p.xinput;
+            return n;
+        }
+        if (i + 1 == rej.size() && !fini && image > rej[i].image + 120) {
+            fini = true;
+            HLOG("input", "RECOMP_INPUT_REPLAY: finished at frame %llu (the last state is held)", (unsigned long long)image);
+        }
+        HostPad n;
+        n.buttons = rej[i].boutons, n.lx = rej[i].lx, n.ly = rej[i].ly, n.rx = rej[i].rx, n.ry = rej[i].ry;
+        n.xinput = rej[i].manette;
+        return n;
+    }
+    if (f_rec && *f_rec) {
+        static FILE* f = [] {
+            FILE* o = fopen(f_rec, "w");
+            if (o) {
+                fprintf(o, "# starfox-input v1: frame buttons(hex) lx ly rx ry gamepad_connected ms\n");
+                HLOG("input", "RECOMP_INPUT_RECORD: writing %s", f_rec);
+            } else {
+                HLOG("input", "RECOMP_INPUT_RECORD: cannot open %s", f_rec);
+            }
+            return o;
+        }();
+        static bool premier = true;
+        static HostPad prec;
+        static const uint64_t t0 = GetTickCount64();
+        if (f && (premier || p.buttons != prec.buttons || p.lx != prec.lx || p.ly != prec.ly || p.rx != prec.rx ||
+                  p.ry != prec.ry || p.xinput != prec.xinput)) {
+            fprintf(f, "%llu %llx %d %d %d %d %d %llu\n", (unsigned long long)image, (unsigned long long)p.buttons, p.lx, p.ly,
+                    p.rx, p.ry, p.xinput ? 1 : 0, (unsigned long long)(GetTickCount64() - t0));
+            fflush(f);
+            prec = p;
+            premier = false;
+        }
+    }
+    return p;
+}
+
 }  // namespace
 
 void host_set_vibration(int side, float amp_low, float freq_low, float amp_high, float freq_high) {
@@ -726,7 +820,7 @@ HostPad host_poll_input() {
     if (pressing && (GetTickCount64() % 2000) < 100) p.buttons |= BTN_A;
     p.buttons |= key_script_buttons(GetTickCount64() - t_first);
     p.buttons |= stick_dirs(p.lx, p.ly, BTN_LS_LEFT) | stick_dirs(p.rx, p.ry, BTN_RS_LEFT);
-    return p;
+    return enregistrer_ou_rejouer(p);
 }
 
 }  // namespace hos

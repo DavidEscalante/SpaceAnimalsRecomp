@@ -31,6 +31,14 @@ int gfx_hdr_peak();          // luminosité maximale donnée au jeu : réglage h
 int gfx_hdr_screen_peak();   // celle que l'écran annonce (macOS) ; 0 inconnue
 void gfx_status(const char* text);                     // état affiché dans le titre de la fenêtre (avant la 1re image)
 void gfx_count_frame(uint64_t frame);
+// Mesures de rendu de la seconde écoulée (ligne « second » de RECOMP_FPS_EVERY_SECOND) ; lues et remises à zéro par
+// gfx_count_frame. card_n = 0 : temps de carte non mesuré (RECOMP_GPU_PROFILE=auto le demande).
+struct SecondRender {
+    double busy_ms = 0, cpu_ms = 0, card_ms = 0;   // fil du GPU occupé / sur un cœur ; somme des temps de carte
+    uint64_t draws = 0, passes = 0, card_n = 0;
+};
+void render_second_take(SecondRender* out);   // vk_render.cpp
+uint64_t gfx_frame_count();                   // images présentées depuis le début du processus
 // écran virtuel (hle_gfx.cpp) : période de vblank en ticks du compteur invité (31,25 MHz), image affichée à un vblank
 uint64_t vi_vblank_period();
 void gfx_screen_size(int* w, int* h);   // résolution de l'écran principal de l'hôte

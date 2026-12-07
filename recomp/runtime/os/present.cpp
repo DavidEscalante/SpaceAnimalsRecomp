@@ -264,6 +264,11 @@ void gfx_screen_size(int* w, int* h) {
     *h = (int)lround(GetSystemMetrics(SM_CYSCREEN) / k);
 }
 
+uint64_t gfx_frame_count() {
+    std::lock_guard<std::mutex> lk(g_lk);
+    return g_frame;
+}
+
 void gfx_count_frame(uint64_t frame) {
     using namespace std::chrono;
     g_vulkan = true;
@@ -1165,6 +1170,11 @@ void gfx_screen_size(int* w, int* h) {
     *h = (int)lround(m->h * m->pixel_density / k);
 }
 
+uint64_t gfx_frame_count() {
+    std::lock_guard<std::mutex> lk(g_lk);
+    return g_frame;
+}
+
 void gfx_count_frame(uint64_t frame) {
     using namespace std::chrono;
     g_vulkan = true;
@@ -1178,14 +1188,37 @@ void gfx_count_frame(uint64_t frame) {
         static const bool chaque_seconde = getenv("RECOMP_FPS_EVERY_SECOND") != nullptr;
         static auto derniere = now;
         static double pire_ms = 0;
-        pire_ms = std::max(pire_ms, duration<double, std::milli>(now - derniere).count());
+        static std::vector<float> ecarts;   // écarts entre images de la seconde en cours (ms)
+        const double ecart = duration<double, std::milli>(now - derniere).count();
+        pire_ms = std::max(pire_ms, ecart);
+        if (chaque_seconde) ecarts.push_back((float)ecart);
         derniere = now;
         double dt = duration<double>(now - g_fps_t0).count();
         if (dt >= 1.0) {
             g_fps = (frame - g_fps_f0) / dt;
+            const uint64_t images = frame - g_fps_f0;
             g_fps_t0 = now;
             g_fps_f0 = frame;
-            if (chaque_seconde) HLOG("perf", "second %.1f fps, worst gap %.1f ms", g_fps, pire_ms);
+            if (chaque_seconde) {
+                // Le début de la ligne ne change pas (fps, plus long écart) : les graphiques d'avant la lisent encore.
+                // Après : médiane et 99e centile des écarts, images au-delà d'une période puis de 2 périodes, travail
+                // du fil de dessin par image (occupé / sur un cœur), temps de la carte par image, dessins et passes.
+                std::sort(ecarts.begin(), ecarts.end());
+                const size_t k = ecarts.size();
+                const double p50 = k ? ecarts[k / 2] : 0, p99 = k ? ecarts[std::min(k - 1, (size_t)(k * 0.99))] : 0;
+                const double per = 1000.0 / std::max(1, settings().refresh_rate);
+                size_t sur1 = 0, sur2 = 0;
+                for (float e : ecarts) sur1 += e > 1.5 * per, sur2 += e > 3.5 * per;
+                ecarts.clear();
+                SecondRender r;
+                render_second_take(&r);
+                const double n = std::max<uint64_t>(1, images);
+                char carte[40] = "n/a";
+                if (r.card_n) snprintf(carte, sizeof carte, "%.2f", r.card_ms / r.card_n);
+                HLOG("perf", "second %.1f fps, worst gap %.1f ms, p50 %.1f ms, p99 %.1f ms, late %zu, hitches %zu, "
+                             "render thread %.2f ms/frame (on a core %.2f), card %s ms/frame, draws %.0f/frame, passes %.1f/frame",
+                     g_fps, pire_ms, p50, p99, sur1, sur2, r.busy_ms / n, r.cpu_ms / n, carte, r.draws / n, r.passes / n);
+            }
             pire_ms = 0;
             static int n = 0;
             if (++n % 10 == 0) HLOG("gfx", "%.1f fps (frame %llu, Vulkan)", g_fps, (unsigned long long)frame);

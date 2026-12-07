@@ -36,8 +36,9 @@ even), and plays with a controller, a keyboard or a mouse. You build it yourself
 - **Upscalers if you want them:** Apple's MetalFX and AMD's FSR 3.1, with a render resolution from 50% to 100%.
 - **Fewer freezes** on new effects: shaders recorded in play are prepared when the game is built, and others are
   compiled in the background.
-- **Game constants kept in video memory** (new): the Andross boss no longer starts in a slow state, and the Corneria
-  city holds about 100 fps instead of 60 to 70.
+- **Performance tools:** a one-line-per-second record of every session (fps, frame-time spread, processor and card
+  time per frame), a graph page that lays sessions on top of each other, and a gamepad recorder and replayer. See
+  [docs/performance/README.md](docs/performance/README.md).
 - **HDR** (tested on one 400-nit screen), switched on by itself when the screen is in HDR, and optional removal of the
   cutscene black bars.
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
@@ -72,19 +73,29 @@ less even than gameplay. Per level and per session, with the raw readings:
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The charts are drawn by
 [docs/performance/make_charts.py](docs/performance/make_charts.py).
 
-### Game constants in video memory (macOS, on by default)
+### Game constants in video memory (macOS, off by default)
 
-The game's constants, among them the light tables of the Corneria buildings, used to be read by the card straight from
-the PC's memory, which is far slower than its own memory. They are now copied into video memory first.
+Every drawn object has a small table of constants (position, lights, material). The card normally reads these tables
+straight from the PC's memory. `RECOMP_UBO_VRAM=1` copies them into video memory first.
 
-![Card time in Corneria city and Andross frame rate, before and after](docs/performance/video-memory.svg)
-
-- **Corneria level:** the city stretch took the card 4.3 to 4.8 ms per frame instead of 13 to 15 ms, so it plays at about
-  100 fps instead of 60 to 70. The game's own processing is the limit now; the multiplayer Corneria map stays near
-  80 fps for the same reason.
-- **Andross boss:** 120 fps in 3 of 3 launches (HDR too), instead of staying at 24 to 29 fps in 3 of 3.
-- Eleven other scenes were faster or equal. These were hidden, scripted test runs, not play by eye.
-- `RECOMP_UBO_VRAM=0` turns it off, to compare.
+- **Scripted runs said it helps:** the card needed 4.3 to 4.8 ms per frame in the Corneria city instead of 13 to 15 ms,
+  and the Andross boss started at 120 fps in 3 of 3 launches instead of 24 to 29 fps in 3 of 3.
+- **Real play said it hurts (2026-12-06):** over the same 99 seconds of Corneria after the tutorial, one session with
+  the copy averaged 101.6 fps (lowest second 56, 24 seconds with a frame over 30 ms), and one without averaged 117.6
+  (lowest second 96, 2 such seconds). Earlier sessions with the copy, on builds from the same day, averaged 94.5 to
+  98.8 fps; the build from before the copy averaged 112.2. In the session with the copy the card needed 9 to 12.6 ms
+  per frame in the heavy stretch; without it, 3 to 5.6 ms.
+- So it is **off by default again**. Scripted, hidden runs do not draw to a real screen and misled this measurement;
+  visible runs (real window, ship flying on its own, Corneria, 2 runs each) reproduce real play and are the reference now.
+- **The size of the ring is what costs (2026-12-06):** the copy lives in a 128 MB ring, but the game only needs about
+  2 MB per submit. With that ring the copy averaged 114 fps (card 6.7 ms) against 117.8 (5.6 ms) without it, and a
+  shared system-memory ring of the same size was just as slow, so it is not the managed-memory upload. With a ring of
+  4, 8 or 16 MB the copy matched the run without it (117.9 fps, card 5.5 ms). Why a big ring is slower is not
+  understood yet, and the small ring has no measured gain either, so the copy stays off.
+- The slow Andross start without the copy did not show in six visible runs (about 119 fps each); it still has to be
+  understood (see the limits below).
+- `RECOMP_UBO_VRAM=1` turns the copy on (managed ring), `RECOMP_UBO_VRAM=2` puts it in a shared ring, and
+  `RECOMP_UBO_RING_MB=n` sets the ring size (default 128 when the copy is on), to compare.
 
 ### Vertex buffers in video memory (experimental, off by default)
 
@@ -331,8 +342,10 @@ defaults:
   on the test save (pause menu on Corneria only); co-op and most later screens were not checked.
 - The shader list covers what one Mac has played, with HDR off, including one campaign route and 12 Challenge levels run
   unattended. Other routes, training, multiplayer and probably HDR still compile shaders the first time.
-- The video-memory change was measured in scripted runs; no long play by eye has judged lighting or smoothness with it
-  yet. The multiplayer Corneria map is limited by the game's own processing (about 80 fps).
+- Constants in video memory are off because real play was faster without them (one session each, so not settled). The
+  Andross boss may start in a slow state (24 to 29 fps) on some launches without them; relaunching fixes it. The busiest
+  part of the Corneria city and the multiplayer Corneria map are limited by the processor work of preparing thousands
+  of draw calls.
 - Background shader compiling: how noticeable the late appearance is has not been judged over long play.
 - HDR was tried on one 400-nit screen. The screen is only checked at start: turning HDR on or off in macOS, or moving
   the window to another screen, takes effect at the next start. See-through parts of the menu are blended only

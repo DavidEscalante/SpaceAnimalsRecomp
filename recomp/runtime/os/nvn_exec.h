@@ -133,6 +133,7 @@ void gpu_pool_released(uint64_t addr, uint64_t size);   // nvnMemoryPoolFinalize
 void gpu_texture_released(uint64_t texkey);              // nvnTextureFinalize, de même
 void gpu_acquire_wait();
 void sync_reset(uint64_t sync);
+void gpu_second_take(uint64_t* busy_us, uint64_t* cpu_us);   // temps du fil du GPU depuis le dernier appel (ligne « second »)
 void sync_signal_now(uint64_t sync);
 void sync_fence_executed(uint64_t sync);
 int sync_wait(uint64_t sync, int64_t timeout_ns);   // NVNsyncWaitResult (0 déjà, 1 satisfait, 2 délai)
