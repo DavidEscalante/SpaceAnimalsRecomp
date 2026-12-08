@@ -23,6 +23,8 @@ This is not an official release. Whether it goes into the original project is be
 [#94](https://github.com/SerenityG4K/SpaceAnimalsRecomp/issues/94). **For Windows or Linux, use the
 [original project](https://github.com/SerenityG4K/SpaceAnimalsRecomp).**
 
+What changed and when: [changelog of the macOS port](CHANGELOG-macOS.md).
+
 ## What you get
 
 In short: the game runs natively on an Intel Mac with an AMD card, close to 120 fps in gameplay (cutscenes are less
