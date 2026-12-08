@@ -74,6 +74,7 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
         {"vsync", s.scanline_sync ? "scanline" : "off"},
         {"scanline_position", std::to_string(s.scanline_position)},
         {"start_screen", s.start_screen ? "true" : "false"},
+        {"update_check", s.update_check ? "true" : "false"},
         {"volumetric_fog", s.volumetric_fog ? "true" : "false"},
         {"mouse_keyboard", s.mouse_keyboard ? "true" : "false"},
         {"mouse_speed", std::to_string(s.mouse_speed)},

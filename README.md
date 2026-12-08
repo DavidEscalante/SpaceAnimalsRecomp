@@ -47,6 +47,7 @@ even), and plays with a controller, a keyboard or a mouse. You build it yourself
 - **A loading screen** with a progress bar while the shaders are prepared, and the Arwing from your own copy drawn live
   as lines.
 - **An app** in your Applications folder to start the game.
+- **A notice when a newer version** of the port is out.
 - The original's **in-game menu** (F1), with volume working on macOS, a visual controls screen for the gamepad, the
   keyboard and the mouse, and gamepad shortcuts for changing settings while you fly.
 - **Mouse aiming** (upstream's is Windows only).
@@ -166,6 +167,27 @@ patched MoltenVK reloads the saved shaders several at a time: after a rebuild of
 After any change to the shaders or MoltenVK, run `preparer.py` again with `--etapes pipelines`. Without it, the next
 start compiles everything at once and the game's watchdog may close it.
 
+## Updating
+
+When a newer version of this port is published as a [release](https://github.com/DavidEscalante/SpaceAnimalsRecomp/releases),
+the game says so: under the start screen (or in a corner at the start of the game if that screen is off), and in
+**F1 → Game**, where **See the new version** opens its page. It only tells you: nothing is downloaded or installed.
+
+To find out, the game asks GitHub for the latest release once at each launch. Nothing about you or your computer is
+sent beyond what any web request carries. **F1 → Game → Check for new versions → Off** (`update_check = false`) stops it.
+
+To update, close the game and run these in the `SpaceAnimalsRecomp` folder. Your copy, saves and settings are left
+alone, and only the build steps whose code changed run again:
+
+```bash
+git pull
+export RECOMP_OUTILS_DU_PC=1 VK_DRIVER_FILES=/usr/local/etc/vulkan/icd.d/MoltenVK_icd.json
+.venv/bin/python -u recomp/launcher/preparer.py --copie "/full/path/to/your-copy.nup"
+```
+
+If `git pull` changed anything in `recomp/launcher/mac/moltenvk/`, run `recomp/launcher/mac/moltenvk/build_moltenvk.sh`
+before the last command. An AI assistant can do all of this if you ask it to update the game.
+
 ## Settings
 
 Settings are in `recomp/build/full/recomp.ini`, created at the first start. **F1** (or Insert) opens the in-game menu
@@ -181,6 +203,7 @@ for the common ones; those that need a restart of the game are marked "needs res
 | `hdr = auto` | HDR picture when the screen is in HDR (`auto`, `true`, `false`); also in the F1 menu | `auto` |
 | `hdr_tone_mapping = game` | HDR curve (`game`, `psychov`, `hable`, `reinhard`); also in the F1 menu | `game` |
 | `hdr_contrast = 100` | HDR contrast, 50 to 150 %; also in the F1 menu | 100 |
+| `update_check = true` | Say when a newer version of the port is out (see [Updating](#updating)); also in the F1 menu | `true` |
 | `menu_colors = mint` | Colours of the F1 menu (`mint`, `cockpit`); also in the F1 menu | `mint` |
 | `vertex_buffers_vram = true` | Experimental: vertex data in video memory (see [Performance](#vertex-buffers-in-video-memory-experimental-off-by-default)); `vertex_buffers_vram_mb` caps it | `false`, 2048 |
 

@@ -17,6 +17,7 @@
 #include "menu_controls.h"
 #include "menu_raccourcis.h"
 #include "stick_response.h"
+#include "maj_mac.h"
 #include "menu_ui.h"
 #include "scanline.h"
 #ifdef __APPLE__
@@ -474,6 +475,17 @@ const Texte TEXTES[] = {
      "Off: the game starts straight away. Turn it back on with F1, Game tab."},
     {"dem_quitter_aide", "Ferme sans lancer le jeu.", "Closes without starting the game."},
     {"dem_note", "Vos changements valent quand vous appuyez sur Jouer.", "Your changes take effect when you press Play."},
+    {"maj", "Signaler les nouveautés", "Check for new versions"},
+    {"maj_aide", "Au lancement, demande à GitHub si une version plus récente est sortie, et le signale. Rien n'est téléchargé ni installé.",
+     "At launch, asks GitHub whether a newer version is out, and tells you. Nothing is downloaded or installed."},
+    {"nouveautes", "Voir la nouvelle version", "See the new version"},
+    {"nouveautes_aide", "Ouvre sa page dans le navigateur. Pour mettre à jour : demandez-le à votre assistant IA, ou voyez le README.",
+     "Opens its page in your browser. To update: ask your AI assistant to do it, or see the README."},
+    {"dem_nouvelle", "NOUVELLE VERSION", "NEW VERSION"},
+    {"dem_nouvelle_aide", "Ouvre sa page dans le navigateur. Pour mettre à jour : demandez-le à votre assistant IA, ou voyez le README.",
+     "Opens its page in your browser. To update: ask your AI assistant to do it, or see the README."},
+    {"maj_rappel", "Nouvelle version disponible", "New version available"},
+    {"maj_autres", "de plus", "more"},
     {"demarrage", "Écran de démarrage", "Start screen"},
     {"demarrage_aide", "Montre Jouer et Réglages avant de lancer le jeu.", "Shows Play and Settings before the game starts."},
     {"relance", "redémarrer pour appliquer", "restart to apply"},
@@ -620,6 +632,7 @@ struct Choix {
     int couleurs = 1;      // menu_colors : 0 cockpit, 1 menthe (par défaut)
     int cadence = 1;       // cadence régulière (frame_pacing)
     int demarrage = 0;     // écran de démarrage (start_screen)
+    int maj = 1;           // signaler les nouvelles versions (update_check, macOS)
     int vsync = 0;         // scanline_sync (macOS)
     int position = 0;      // scanline_position
     int brouillard = 1;    // brouillard volumétrique (volumetric_fog ; ligne montrée sous Linux, comme dans le launcher)
@@ -673,6 +686,7 @@ Choix choix_de(const Settings& s) {
     c.hz = hz_en_curseur(s.refresh_rate);
     c.vsync = s.scanline_sync;
     c.demarrage = s.start_screen;
+    c.maj = s.update_check;
     c.position = s.scanline_position;
     c.echelle = std::clamp(s.render_scale, kEchelleMin, 100);
     c.dlss = std::clamp(s.dlss, 0, 5);
@@ -720,6 +734,7 @@ void vers(const Choix& c, Settings& s) {
     s.refresh_rate = curseur_en_hz(c.hz);
     s.scanline_sync = c.vsync != 0;
     s.start_screen = c.demarrage != 0;
+    s.update_check = c.maj != 0;
     s.scanline_position = c.position;
     s.render_scale = c.echelle;
     s.dlss = c.dlss;
@@ -884,6 +899,12 @@ void ap_contraste(int v) { settings_vivants().hdr_contrast = v; }
 void ap_vsync(int v) { settings_vivants().scanline_sync = v != 0; }     // lus à chaque image (nvn_gpu.cpp)
 void ap_position(int v) { settings_vivants().scanline_position = v; }
 void ap_demarrage(int v) { settings_vivants().start_screen = v != 0; }
+void ap_maj(int v) {
+    settings_vivants().update_check = v != 0;
+    if (v) maj_mac::verifier();
+}
+// une version plus récente est connue, et le joueur veut le savoir
+bool nouvelle(maj_mac::Nouvelle* n = nullptr) { return settings().update_check && maj_mac::disponible(n); }
 void ap_souris(int v) { settings_vivants().mouse_speed = v; }           // lu à chaque état de la souris (hle_kbm.cpp)
 // piloter ou non vaut tout de suite, sauf quand le jeu a démarré en visée à la souris (manette présentée en Joy-Con 2)
 void ap_souris_mode(int v) {
@@ -910,7 +931,7 @@ enum Section { SEC_DISPOSITION, SEC_STICKS, SEC_GACHETTES, SEC_VIBRATION, SEC_CL
 int g_section = SEC_DISPOSITION;
 bool g_dans = false;   // la page de la section a la main (sinon la liste des sections)
 enum Genre { G_CHOIX, G_CURSEUR, G_PAGE, G_ACTION };
-enum Action { AC_AUCUNE, AC_QUITTER, AC_REMETTRE_STICKS, AC_REMETTRE_GACHETTES };
+enum Action { AC_AUCUNE, AC_QUITTER, AC_REMETTRE_STICKS, AC_REMETTRE_GACHETTES, AC_NOUVEAUTES };
 struct Ligne {
     int vue;
     Genre genre;
@@ -1069,6 +1090,10 @@ void lignes_init() {
     choix(V_JEU, "fps", &Choix::fps, 1, tx_oui_non, false, "show_fps", ap_fps);
 #ifdef __APPLE__
     choix(V_JEU, "demarrage", &Choix::demarrage, 1, tx_oui_non, false, "start_screen", ap_demarrage);
+    choix(V_JEU, "maj", &Choix::maj, 1, tx_oui_non, false, "update_check", ap_maj);
+    Ligne nouveautes{V_JEU, G_ACTION, "nouveautes"};
+    nouveautes.action = AC_NOUVEAUTES;
+    g_lignes.push_back(nouveautes);   // montrée seulement quand il y a une version plus récente
 #endif
     Ligne quitter{V_JEU, G_ACTION, "quitter"};
     quitter.action = AC_QUITTER;
@@ -1081,6 +1106,7 @@ std::vector<int> lignes_de(int vue) {
             (vue != V_CONTROLES || g_lignes[i].section == g_section) &&
             (g_lignes[i].v != &Choix::souris_vitesse || g_c.souris) &&
             (g_lignes[i].v != &Choix::position || g_c.vsync) &&
+            (g_lignes[i].action != AC_NOUVEAUTES || nouvelle()) &&
             (g_lignes[i].v != &Choix::souris_centre || g_c.souris == 1) &&
             (g_lignes[i].v != &Choix::souris_inverse || g_c.souris == 1) &&
             (g_lignes[i].v != &Choix::hdr_pic || g_c.hdr != Settings::HDR_NON) &&
@@ -1098,7 +1124,7 @@ const char* groupe_de(const Ligne& l) {
         {"hz", "g_mouvement"}, {"vsync", "g_mouvement"}, {"position", "g_mouvement"}, {"cadence", "g_mouvement"},
         {"carte", "g_systeme"},
         {"volume", "g_son"}, {"langue", "g_interface"}, {"invites", "g_interface"}, {"taille", "g_interface"}, {"couleurs", "g_interface"},
-        {"fps", "g_interface"}, {"demarrage", "g_lancement"}, {"quitter", "g_session"},
+        {"fps", "g_interface"}, {"demarrage", "g_lancement"}, {"maj", "g_lancement"}, {"nouveautes", "g_lancement"}, {"quitter", "g_session"},
     };
     for (const auto& e : t)
         if (!strcmp(l.nom, e[0])) return e[1];
@@ -1756,6 +1782,7 @@ void agir(Act a) {
     } else if (l.genre == G_ACTION) {
         if (a != A_VALIDER) return;
         if (l.action == AC_QUITTER) g_alerte = true, g_alerte_sel = 0, g_confirme = false;
+        else if (l.action == AC_NOUVEAUTES) maj_mac::ouvrir_page();
     } else {
         pas_de_valeur(l, a == A_GAUCHE ? -1 : 1);
     }
@@ -2018,6 +2045,7 @@ void init() {
     lignes_init();
     maj_raccourcis();
     g_t0 = std::chrono::steady_clock::now();
+    if (settings().update_check) maj_mac::verifier();
     logf("menu", "in-game menu ready (F1, Insert, or the controller's centre button / Back + Start), %zu graphics card(s) listed",
          g_cartes.size());
 }
@@ -2094,6 +2122,10 @@ Vu voir_ligne(const Ligne& l, bool confirme) {
     }
     v.groupe = groupe_de(l);
     v.danger = l.action == AC_QUITTER;
+    if (l.action == AC_NOUVEAUTES) {
+        maj_mac::Nouvelle n;
+        if (nouvelle(&n)) v.valeur = n.version;
+    }
     if (bloquee(l)) {   // réponse d'origine : zone morte de la manette Xbox (24 % à gauche, 27 % à droite), pas de limite
         v.eteinte = true;
         v.genre = G_CHOIX;
@@ -2915,6 +2947,14 @@ void dessiner_rappel(ui::Ctx& c) {
     const ImVec2 a(m, c.h - m - hh - 2 * 6 * s), b(m + iw + 2 * pad_x, c.h - m);
     c.d->AddRectFilled(a, b, opacite(kFond, 210), 5 * s);
     invites(c2, ImVec2(a.x + pad_x, a.y + 6 * s), &in, 1, px, true);
+    // sans écran de démarrage, la nouvelle version s'annonce ici, au-dessus
+    maj_mac::Nouvelle n;
+    if (settings().start_screen || !nouvelle(&n)) return;
+    const std::string t = std::string(T("maj_rappel")) + "  " + n.version;
+    const float lt = c.f.texte->CalcTextSizeA(px, FLT_MAX, 0, t.c_str()).x, haut = b.y - a.y;
+    const ImVec2 na(a.x, a.y - haut - 6 * s), nb(a.x + lt + 2 * pad_x, a.y - 6 * s);
+    c.d->AddRectFilled(na, nb, opacite(kFond, 210), 5 * s);
+    texte_milieu(c, c.f.texte, px, na.x + pad_x, (na.y + nb.y) * 0.5f, kVert, t.c_str());
 }
 
 }  // namespace
@@ -3000,6 +3040,8 @@ int demarrage_reponse() { return g_dem_reponse.load(); }
 
 // ---- écran de démarrage ----
 constexpr int kDemLignes = 4;   // Jouer, Réglages, Montrer cet écran, Quitter
+// et sous le panneau, quand il y en a une, l'annonce d'une version plus récente (choix numéro kDemLignes) : à part pour
+// que les lignes ne bougent pas quand la réponse arrive
 void demarrage_valider() {
     if (g_dem_sel == 0) g_dem_reponse = 1;
     else if (g_dem_sel == 1) ouvrir();
@@ -3008,10 +3050,13 @@ void demarrage_valider() {
         ap_demarrage(g_c.demarrage);
         g_cles.insert("start_screen");
         enregistrer();
-    } else g_dem_reponse = 2;
+    } else if (g_dem_sel == 3) g_dem_reponse = 2;
+    else maj_mac::ouvrir_page();
 }
 void demarrage_entrees(const std::vector<Ev>& evs) {
-    auto aller = [](int d) { g_dem_sel = (g_dem_sel + d + kDemLignes) % kDemLignes; };
+    const int choix = kDemLignes + (nouvelle() ? 1 : 0);
+    if (g_dem_sel >= choix) g_dem_sel = 0;
+    auto aller = [choix](int d) { g_dem_sel = (g_dem_sel + d + choix) % choix; };
     for (const Ev& e : evs) {
         if (e.type == Ev::TOUCHE) {
             g_pad_dernier = false;
@@ -3045,7 +3090,13 @@ void dessiner_demarrage(ui::Ctx& c) {
     using namespace ui;
     const float s = c.s, bord = 26 * s, h_entete = 72 * s, h_ligne = 52 * s, h_aide = 108 * s;
     const float pw = std::min(c.w - 24 * s, 560 * s), ph = h_entete + kDemLignes * h_ligne + h_aide;
-    const ImVec2 a(std::floor((c.w - pw) * 0.5f), std::floor((c.h - ph) * 0.5f)), b(a.x + pw, a.y + ph);
+    // une version plus récente : son annonce, sous le panneau, qui remonte juste assez pour qu'elle tienne
+    maj_mac::Nouvelle n;
+    const bool annonce = nouvelle(&n);
+    const float pas = 21 * s, ha = annonce ? 62 * s + ((int)n.points.size() + (n.reste ? 1 : 0)) * pas : 0;
+    float haut = std::floor((c.h - ph) * 0.5f);
+    if (annonce) haut = std::min(haut, std::max(12 * s, std::floor(c.h - 24 * s - ph - 12 * s - ha)));
+    const ImVec2 a(std::floor((c.w - pw) * 0.5f), haut), b(a.x + pw, a.y + ph);
     const float trait = std::max(1.0f, s);
     // la souris choisit la ligne quand elle bouge
     float mx, my;
@@ -3061,7 +3112,7 @@ void dessiner_demarrage(ui::Ctx& c) {
     texte_milieu(c, c.f.titre, 32 * s, a.x + bord, a.y + h_entete * 0.5f, kVert, T("dem_titre"));
     float y = a.y + h_entete;
     c.d->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), kTrait, trait);
-    static const char* const noms[kDemLignes] = {"dem_jouer", "dem_reglages", "dem_montrer", "dem_quitter"};
+    static const char* const noms[kDemLignes + 1] = {"dem_jouer", "dem_reglages", "dem_montrer", "dem_quitter", "dem_nouvelle"};
     for (int i = 0; i < kDemLignes; i++, y += h_ligne) {
         const bool ici = i == g_dem_sel;
         if (ici) {
@@ -3084,6 +3135,35 @@ void dessiner_demarrage(ui::Ctx& c) {
     if (c.pad && !start.empty()) v.insert(v.begin(), {kTouche_, T("dem_jouer"), start.c_str()});
     const float ipx = 15 * s, iw = invites(c, ImVec2(0, 0), v.data(), (int)v.size(), ipx, false);
     invites(c, ImVec2(b.x - bord - iw, b.y - ipx - 24 * s), v.data(), (int)v.size(), ipx, true);
+
+    if (!annonce) return;
+    const float px = 15 * s;
+    const ImVec2 na(a.x, b.y + 12 * s), nb(b.x, b.y + 12 * s + ha);
+    const bool ici = g_dem_sel == kDemLignes;
+    c.d->AddRectFilled(na, nb, kFond, 5 * s);
+    if (ici) {
+        c.d->AddRectFilled(ImVec2(na.x + trait, na.y + trait), ImVec2(nb.x - trait, nb.y - trait), kFondLigne, 5 * s);
+        c.d->AddRectFilled(ImVec2(na.x + trait, na.y + trait), ImVec2(na.x + trait + 3 * s, nb.y - trait), kVert);
+    }
+    c.d->AddRect(na, nb, ici ? kVert : kTrait, 5 * s, 0, trait);
+    texte_milieu(c, c.f.titre, 20 * s, na.x + bord, na.y + 26 * s, ici ? kBlanc : kVert, (std::string(T("dem_nouvelle")) + "  " + n.version).c_str());
+    float ty = na.y + 48 * s;
+    const float large = pw - 2 * bord;
+    auto longueur = [&](const std::string& t) { return c.f.texte->CalcTextSizeA(px, FLT_MAX, 0, t.c_str()).x; };
+    for (std::string t : n.points) {   // un point par ligne, coupé à la largeur du panneau
+        t = "- " + t;
+        if (longueur(t) > large) {
+            while (t.size() > 2 && longueur(t + "...") > large) {
+                while (t.size() > 2 && (t.back() & 0xC0) == 0x80) t.pop_back();
+                t.pop_back();
+            }
+            t += "...";
+        }
+        texte(c, c.f.texte, px, ImVec2(na.x + bord, ty), kTexte, t.c_str());
+        ty += pas;
+    }
+    if (n.reste) texte(c, c.f.texte, px, ImVec2(na.x + bord, ty), kGris, ("+ " + std::to_string(n.reste) + " " + T("maj_autres")).c_str());
+    g_zones.push_back({na, nb, Z_LIGNE, kDemLignes});
 }
 
 bool a_dessiner() {

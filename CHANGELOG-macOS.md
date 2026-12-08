@@ -6,6 +6,12 @@ SpaceAnimalsRecomp 1.2.0; the changes of the original project are in [CHANGELOG.
 Dates are the days the changes were committed. Figures come from the one computer the port is tested on (i9-10900KF,
 Radeon RX 6950 XT, 3440×1440). How each thing was checked, and what was not, is in the [README](README.md).
 
+## 2026-12-08
+
+**Added**
+- **A notice when a newer version is out:** under the start screen, in F1 → Game, and with a link to what changed.
+  Nothing is downloaded or installed; the check can be turned off. See [Updating](README.md#updating).
+
 ## 2026-12-07
 
 **Added**

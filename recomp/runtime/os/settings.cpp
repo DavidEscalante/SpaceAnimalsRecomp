@@ -210,6 +210,15 @@ const char* const kCleDemarrage = R"(
 start_screen = true
 )";
 
+// macOS : signaler une nouvelle version
+const char* const kCleMaj = R"(
+; Nouvelle version (macOS) : true ou false. true : au lancement, demande à GitHub si une version plus récente de ce
+; portage est sortie et le signale. Rien n'est téléchargé ni installé.
+; New version check (macOS): true or false. true: at launch, asks GitHub whether a newer version of this port is out
+; and says so. Nothing is downloaded or installed.
+update_check = true
+)";
+
 // Apparu en 1.2.0 (PR 51 : mode souris du jeu, hle_kbm.cpp)
 const char* const kCleSouris = R"(
 ; Souris et clavier : true ou false. La manette émulée devient une paire de Joy-Con 2 et la souris du PC le Joy-Con 2
@@ -577,6 +586,10 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         bool b;
         if (parse_bool(v, &b)) g_settings.start_screen = b;
         else HLOG("cfg", "%s: start_screen = '%s' invalid (true or false): ignored", src, v.c_str());
+    } else if (k == "update_check") {
+        bool b;
+        if (parse_bool(v, &b)) g_settings.update_check = b;
+        else HLOG("cfg", "%s: update_check = '%s' invalid (true or false): ignored", src, v.c_str());
     } else if (k == "vsync") {
         std::string m = lower(trim(v));
         if (m == "off" || m == "false") g_settings.scanline_sync = false;
@@ -819,6 +832,7 @@ void load_file(const std::string& path, bool create) {
             fputs(kClePilotageInverse, w);
             fputs(kCleBalayage, w);
             fputs(kCleDemarrage, w);
+            fputs(kCleMaj, w);
 #endif
             fputs(kClePerf, w);   // (sections [performance] puis [menu] : après les réglages sans section)
             fputs(kCleMenu, w);
@@ -867,6 +881,7 @@ void load_file(const std::string& path, bool create) {
         if (!vues.count("mouse_steer_invert_y")) ajout += kClePilotageInverse;
         if (!vues.count("vsync")) ajout += kCleBalayage;
         if (!vues.count("start_screen")) ajout += kCleDemarrage;
+        if (!vues.count("update_check")) ajout += kCleMaj;
         if (!vues.count("metalfx")) ajout += kCleMetalfx;
         if (!vues.count("upscaler")) ajout += kCleAgrandisseur;
         if (!vues.count("texture_detail")) ajout += kCleDetail;

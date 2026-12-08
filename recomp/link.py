@@ -179,7 +179,7 @@ def main():
             cmd = [c for c in cmd if not c.startswith("-Wl,-rpath,$ORIGIN")]
             cmd += ["-Wl,-rpath,@executable_path/../Frameworks", "-Wl,-rpath,@executable_path"]
             cmd += (["-Wl,-rpath," + lib] if lib else [])
-            for f in ("Foundation", "Metal", "MetalFX"):
+            for f in ("Foundation", "AppKit", "Metal", "MetalFX"):
                 cmd += ["-framework", f]
     env = None
     if plateforme.LINUX:
