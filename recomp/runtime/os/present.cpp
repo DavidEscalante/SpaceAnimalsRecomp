@@ -375,6 +375,7 @@ void gfx_present(const float rgba[4], uint64_t frame) {
 // Wayland. Les autres fils lui passent leurs demandes (ouverture de la fenêtre, titre, plein écran) par un événement
 // utilisateur. La surface Vulkan est créée par SDL (gfx_vk_surface), sur le fil du rendu.
 #include "gfx.h"
+#include "rumble_hd.h"
 #include "edid_hdr.h"
 #include "menu.h"
 #include "scancodes.h"
@@ -812,6 +813,7 @@ void gfx_boucle_principale(bool (*fini)(void*), void* arg) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 HLOG("gfx", g_relancer.load() ? "window closed: restarting the game" : "window closed: process exiting");
+                rumble_hd::shutdown();
                 vkr::save_caches();   // pipelines créés pendant la partie
                 fflush(nullptr);
                 if (g_relancer.load()) relancer_processus();

@@ -76,7 +76,9 @@ DEPENDANCES = {
                               "recomp/runtime/os/*.h", "recomp/runtime/os/*.mm",
                               # Dear ImGui (menu en jeu), compilée avec le runtime par link.py
                               "recomp/runtime/third_party/imgui/*.cpp", "recomp/runtime/third_party/imgui/*.h",
-                              "recomp/runtime/third_party/imgui/backends/*"]),
+                              "recomp/runtime/third_party/imgui/backends/*",
+                              # HD rumble (macOS) : le pont de RenHDrum et sa couche POSIX
+                              "recomp/runtime/third_party/renhdrum/*.[ch]", "recomp/runtime/third_party/renhdrum/posix/*.h"]),
     "shaders": ([], ["recomp/shaders/*.py"]),
 }
 # étape refaite à chaque construction : recomp_main --precompile ne recompile que si le GPU, le pilote ou les shaders

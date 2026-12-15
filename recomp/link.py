@@ -42,6 +42,20 @@ def imgui_empreinte():
         return "-DMENU_IMCONFIG=" + hashlib.sha256(f.read()).hexdigest()[:12]
 
 
+# RenHDrum (macOS) : le pont est du C écrit pour Windows, compilé tel quel avec posix/windows.h. L'empreinte des en-têtes
+# entre dans les drapeaux : build.py ne les voit pas (le fichier n'est pas dans runtime/os).
+RENHDRUM = os.path.join(build.RUNTIME, "third_party", "renhdrum")
+
+
+def renhdrum_flags():
+    h = hashlib.sha256()
+    for f in ("posix/windows.h", "renhdrum.h", "renhdrum_recomp_bridge.h"):
+        with open(os.path.join(RENHDRUM, f), "rb") as src:
+            h.update(src.read())
+    return ["-x", "c", "-O2", "-g1", "-w", "-march=x86-64-v3", "-D_DARWIN_C_SOURCE",
+            "-I" + os.path.join(RENHDRUM, "posix"), "-I" + RENHDRUM, "-DRENHDRUM_HEADERS=" + h.hexdigest()[:12]]
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -74,6 +88,8 @@ def main():
     if plateforme.MAC:   # Objective-C++ : MetalFX (os/metalfx_metal.mm)
         rt += sorted(os.path.join(osdir, f) for f in os.listdir(osdir) if f.endswith(".mm"))
     rt += IMGUI_SOURCES
+    if plateforme.MAC:   # HD rumble : le pont de RenHDrum, en C (third_party/renhdrum)
+        rt.append(os.path.join(RENHDRUM, "renhdrum_recomp_bridge.c"))
     rtobj = os.path.join(FULL, "rt")
     os.makedirs(rtobj, exist_ok=True)
     flags = build.BASE_FLAGS + ["-O" + a.O, "-g1", "-Wall", "-Wno-unused-function",
@@ -95,6 +111,7 @@ def main():
         if plateforme.MAC:   # ucontext (fibres) : _XOPEN_SOURCE ; le reste des API de macOS : _DARWIN_C_SOURCE
             flags += ["-D_XOPEN_SOURCE=700", "-D_DARWIN_C_SOURCE", "-Wno-deprecated-declarations"]
     flags_imgui = flags + [imgui_empreinte()]
+    flags_renhdrum = renhdrum_flags() if plateforme.MAC else []
     errs = []
     # compilés côte à côte (comme les lots du jeu) : la première fois, Dear ImGui ne rallonge presque pas l'étape
     with cf.ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 8))) as ex:
@@ -102,6 +119,8 @@ def main():
         for s in rt:
             o = os.path.join(rtobj, os.path.splitext(os.path.basename(s))[0] + ".o")
             propres = flags_imgui if s in IMGUI_SOURCES else flags + ["-fobjc-arc"] if s.endswith(".mm") else flags
+            if s.endswith(".c"):
+                propres = flags_renhdrum
             futs.append((s, o, ex.submit(build.compile_one, cxx, s, o, propres)))
         for s, o, f in futs:
             _, err = f.result()

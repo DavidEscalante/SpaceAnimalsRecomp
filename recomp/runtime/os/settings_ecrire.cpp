@@ -75,6 +75,7 @@ std::vector<std::pair<std::string, std::string>> settings_lignes(const Settings&
         {"scanline_position", std::to_string(s.scanline_position)},
         {"start_screen", s.start_screen ? "true" : "false"},
         {"update_check", s.update_check ? "true" : "false"},
+        {"hd_rumble", s.hd_rumble == 2 ? "all" : s.hd_rumble ? "auto" : "off"},
         {"volumetric_fog", s.volumetric_fog ? "true" : "false"},
         {"mouse_keyboard", s.mouse_keyboard ? "true" : "false"},
         {"mouse_speed", std::to_string(s.mouse_speed)},

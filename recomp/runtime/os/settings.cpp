@@ -219,6 +219,18 @@ const char* const kCleMaj = R"(
 update_check = true
 )";
 
+// macOS : vibration HD (RenHDrum)
+const char* const kCleVibrationHD = R"(
+; Vibration HD (macOS) : all, auto ou off. Les vibrations du jeu refaites pour la manette en main par RenHDrum
+; (demande librenhdrum.dylib à côté du jeu : python3 recomp/renhdrum_mac.py). all : toutes les manettes que RenHDrum
+; connaît ; auto : manettes à moteurs HD seulement (DualSense, Pro de la Switch) ; off. vibration ci-dessus en règle
+; la force.
+; HD rumble (macOS): all, auto or off. The game's rumble rebuilt for the controller in hand by RenHDrum (needs
+; librenhdrum.dylib next to the game: python3 recomp/renhdrum_mac.py). all: every controller RenHDrum knows; auto:
+; controllers with HD motors only (DualSense, Switch Pro); off. vibration above sets its strength.
+hd_rumble = all
+)";
+
 // Apparu en 1.2.0 (PR 51 : mode souris du jeu, hle_kbm.cpp)
 const char* const kCleSouris = R"(
 ; Souris et clavier : true ou false. La manette émulée devient une paire de Joy-Con 2 et la souris du PC le Joy-Con 2
@@ -586,6 +598,13 @@ void apply(const std::string& key, const std::string& val, const char* src) {
         bool b;
         if (parse_bool(v, &b)) g_settings.start_screen = b;
         else HLOG("cfg", "%s: start_screen = '%s' invalid (true or false): ignored", src, v.c_str());
+    } else if (k == "hd_rumble") {
+        const std::string l = lower(v);
+        bool b;
+        if (l == "auto") g_settings.hd_rumble = 1;
+        else if (l == "all") g_settings.hd_rumble = 2;
+        else if (parse_bool(v, &b)) g_settings.hd_rumble = b ? 1 : 0;
+        else HLOG("cfg", "%s: hd_rumble = '%s' invalid (auto, all or off): ignored", src, v.c_str());
     } else if (k == "update_check") {
         bool b;
         if (parse_bool(v, &b)) g_settings.update_check = b;
@@ -833,6 +852,7 @@ void load_file(const std::string& path, bool create) {
             fputs(kCleBalayage, w);
             fputs(kCleDemarrage, w);
             fputs(kCleMaj, w);
+            fputs(kCleVibrationHD, w);
 #endif
             fputs(kClePerf, w);   // (sections [performance] puis [menu] : après les réglages sans section)
             fputs(kCleMenu, w);
@@ -882,6 +902,7 @@ void load_file(const std::string& path, bool create) {
         if (!vues.count("vsync")) ajout += kCleBalayage;
         if (!vues.count("start_screen")) ajout += kCleDemarrage;
         if (!vues.count("update_check")) ajout += kCleMaj;
+        if (!vues.count("hd_rumble")) ajout += kCleVibrationHD;
         if (!vues.count("metalfx")) ajout += kCleMetalfx;
         if (!vues.count("upscaler")) ajout += kCleAgrandisseur;
         if (!vues.count("texture_detail")) ajout += kCleDetail;

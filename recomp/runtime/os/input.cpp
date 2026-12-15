@@ -25,6 +25,7 @@
 #include "gfx.h"
 #include "menu.h"
 #include "prompt_icons.h"
+#include "rumble_hd.h"
 #include "stick_response.h"
 #include "settings.h"
 
@@ -271,6 +272,7 @@ void suivre_pads() {
         Pad& p = g_pads[i];
         if (std::find(vus.begin(), vus.end(), p.id) == vus.end() || !sdl::GamepadConnected(p.g)) {
             HLOG("input", "controller disconnected: %s", p.nom.c_str());
+            rumble_hd::detach(p.g);
             sdl::CloseGamepad(p.g);
             g_pads.erase(g_pads.begin() + i);
         } else {
@@ -293,6 +295,8 @@ void suivre_pads() {
         HLOG("input", "controller connected: %s (type %s, rumble %s)", p.nom.c_str(),
              p.type >= 0 && p.type < (int)(sizeof sdl::kTypes / sizeof *sdl::kTypes) ? sdl::kTypes[p.type] : "?",
              vib ? "yes" : "no");
+        rumble_hd::set_mode(settings().hd_rumble);
+        rumble_hd::attach(p.g);
         g_pads.push_back(p);
     }
 }
@@ -336,7 +340,12 @@ uint16_t amplitude(float a, bool lineaire) {
     return (uint16_t)std::min(65535.0f, v * 65535.0f * (float)settings().vibration / 100.0f);
 }
 
+std::atomic<bool> g_vib_permis{false};   // HD rumble : les valeurs du jeu ne passent que fenêtre active, menu fermé
+
 void appliquer_vibrations(bool actif) {
+    rumble_hd::set_mode(settings().hd_rumble);
+    const bool permis = actif && settings().vibration > 0;
+    if (g_vib_permis.exchange(permis) && !permis) rumble_hd::silence();
     float v[2][4];
     {
         std::lock_guard<std::mutex> lk(g_vib_lk);
@@ -347,6 +356,10 @@ void appliquer_vibrations(bool actif) {
     const uint64_t t = GetTickCount64();
     if (g_sdl) {
         for (Pad& p : g_pads) {
+            if (rumble_hd::owns(p.g)) {   // HD rumble : rien d'ici, sinon les deux se coupent
+                p.vib[0] = p.vib[1] = 0;
+                continue;
+            }
             const bool pro = p.type == sdl::TYPE_SWITCH_PRO;
             const uint16_t b = amplitude(bas, pro), h = amplitude(haut, pro);
             // renvoyée à chaque changement, et toutes les 150 ms tant qu'elle dure (durée 250 ms : elle s'arrête
@@ -650,6 +663,11 @@ HostPad enregistrer_ou_rejouer(HostPad p) {
 
 void host_set_vibration(int side, float amp_low, float freq_low, float amp_high, float freq_high) {
     if (side < 0 || side > 1) return;
+    if (g_vib_permis.load()) {   // HD rumble : chaque valeur au moment où le jeu l'envoie (avec ses fréquences)
+        const float k = (float)settings().vibration / 100.0f;
+        rumble_hd::vibration(side, std::isfinite(amp_low) ? amp_low * k : 0.0f, freq_low,
+                             std::isfinite(amp_high) ? amp_high * k : 0.0f, freq_high);
+    }
     std::lock_guard<std::mutex> lk(g_vib_lk);
     g_vib[side][0] = std::isfinite(amp_low) ? amp_low : 0.0f;
     g_vib[side][1] = freq_low;

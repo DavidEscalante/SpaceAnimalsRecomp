@@ -2,4 +2,4 @@
 // À chaque release : changer ce numéro, ajouter l'entrée du jour à CHANGELOG-macOS.md, pousser, puis publier sur GitHub
 // une release étiquetée « macos-<ce numéro> ». Les jeux plus anciens la signalent alors (maj_mac.mm).
 #pragma once
-#define VERSION_MAC "2026.12.08"
+#define VERSION_MAC "2026.12.14"

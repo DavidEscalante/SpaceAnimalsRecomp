@@ -6,6 +6,14 @@ SpaceAnimalsRecomp 1.2.0; the changes of the original project are in [CHANGELOG.
 Dates are the days the changes were committed. Figures come from the one computer the port is tested on (i9-10900KF,
 Radeon RX 6950 XT, 3440×1440). How each thing was checked, and what was not, is in the [README](README.md).
 
+## 2026-12-14
+
+**Added**
+- **HD rumble** with [RenHDrum](https://github.com/trzz1214/RenHDrum): optional, a library built with
+  `python3 recomp/renhdrum_mac.py`. F1 → Controls → Vibration → HD rumble: All (default), Auto or Off. Tried on one
+  two-motor pad; DualSense, Switch Pro and Xbox with simulated controllers only. See
+  [HD rumble](README.md#hd-rumble-macos-optional).
+
 ## 2026-12-08
 
 **Added**

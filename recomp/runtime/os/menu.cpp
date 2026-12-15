@@ -10,6 +10,7 @@
 // Les réglages qui valent tout de suite sont écrits dans les réglages en service (settings_vivants) ; ceux que le jeu
 // ne lit qu'au démarrage sont marqués d'une mention discrète, qui passe à l'ambre tant que leur valeur n'est pas celle du départ. Tout
 // ce que le joueur a changé est écrit dans recomp.ini à la fermeture du menu (settings_enregistrer).
+#include "rumble_hd.h"
 #include "menu.h"
 
 #include "audio_out.h"
@@ -475,6 +476,14 @@ const Texte TEXTES[] = {
      "Off: the game starts straight away. Turn it back on with F1, Game tab."},
     {"dem_quitter_aide", "Ferme sans lancer le jeu.", "Closes without starting the game."},
     {"dem_note", "Vos changements valent quand vous appuyez sur Jouer.", "Your changes take effect when you press Play."},
+    {"hd_vib", "Vibration HD", "HD rumble"},
+    {"hd_vib_aide", "Les vibrations refaites pour la manette en main (RenHDrum). Auto : DualSense et Pro de la Switch "
+     "seulement. Non : les vibrations d'origine du portage.",
+     "The rumble rebuilt for your controller (RenHDrum). Auto: DualSense and Switch Pro only. "
+     "Off: the port's own rumble."},
+    {"hd_non", "Non", "Off"},
+    {"hd_auto", "Auto", "Auto"},
+    {"hd_toutes", "Toutes", "All"},
     {"maj", "Signaler les nouveautés", "Check for new versions"},
     {"maj_aide", "Au lancement, demande à GitHub si une version plus récente est sortie, et le signale. Rien n'est téléchargé ni installé.",
      "At launch, asks GitHub whether a newer version is out, and tells you. Nothing is downloaded or installed."},
@@ -624,6 +633,7 @@ struct Choix {
     int nettete = 0;       // 0 à 100
     int carte = 0;         // 0 automatique, puis les cartes de g_cartes
     int vibration = 100;   // 0 à 100
+    int hd_vib = 1;        // hd_rumble (macOS)
     int volume = 100;      // 0 à 100
     int langue = 0;        // 0 auto, puis kLanguages
     int fps = 0;           // compteur d'images
@@ -704,6 +714,7 @@ Choix choix_de(const Settings& s) {
         for (size_t i = 0; i < g_cartes.size() && !c.carte; i++)
             if (minuscules(g_cartes[i]).find(minuscules(s.gpu)) != std::string::npos) c.carte = (int)i + 1;
     c.vibration = std::clamp(s.vibration, 0, 100);
+    c.hd_vib = std::clamp(s.hd_rumble, 0, 2);
     for (int i = 0; i < kNbLanguages; i++)
         if (s.language == kLanguages[i]) c.langue = i + 1;
     c.fps = s.show_fps;
@@ -749,6 +760,7 @@ void vers(const Choix& c, Settings& s) {
     s.fsr_sharpness = c.nettete;
     s.gpu = c.carte >= 1 && c.carte <= (int)g_cartes.size() ? g_cartes[c.carte - 1] : "auto";
     s.vibration = c.vibration;
+    s.hd_rumble = c.hd_vib;
     s.language = c.langue >= 1 && c.langue <= kNbLanguages ? kLanguages[c.langue - 1] : "auto";
     s.show_fps = c.fps != 0;
     s.prompt_icons = c.invites != 0;
@@ -855,6 +867,8 @@ void ap_aff(int v) { hote::plein_ecran(v != 0); }
 void ap_nettete(int v) { settings_vivants().fsr_sharpness = v; }
 void ap_textures(int v) { settings_vivants().texture_detail = v; }
 void ap_vib(int v) { settings_vivants().vibration = v; }
+std::string tx_hd_vib(int v) { return T(v == 2 ? "hd_toutes" : v ? "hd_auto" : "hd_non"); }
+void ap_hd_vib(int v) { settings_vivants().hd_rumble = v; }
 #ifdef __APPLE__
 // Sans relancer (2026-12-05). La cadence est relue à chaque image ; le rendu 3D est une variable du moteur
 // (live.cpp). Rendu 3D : appliqué une fois la valeur posée ou à la fermeture (le moteur refait ses images à chaque taille). Écran de
@@ -1064,6 +1078,10 @@ void lignes_init() {
     }
     curseur(V_CONTROLES, "vib", &Choix::vibration, 10, tx_vib, "vibration", ap_vib);
     g_lignes.back().section = SEC_VIBRATION;
+    if (rumble_hd::available()) {   // macOS, avec librenhdrum.dylib seulement
+        choix(V_CONTROLES, "hd_vib", &Choix::hd_vib, 2, tx_hd_vib, false, "hd_rumble", ap_hd_vib);
+        g_lignes.back().section = SEC_VIBRATION;
+    }
 #ifdef __APPLE__
     choix(V_CONTROLES, "souris_mode", &Choix::souris, 2, tx_souris, true, "mouse_keyboard", ap_souris_mode);
     g_lignes.back().section = SEC_CLAVIER;

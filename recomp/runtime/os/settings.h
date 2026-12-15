@@ -159,6 +159,8 @@ struct Settings {
     bool start_screen = true;
     // macOS : demander à GitHub au lancement si une version plus récente du portage est sortie (maj_mac.mm)
     bool update_check = true;
+    // macOS : vibration HD refaite pour la manette (rumble_hd.cpp ; demande librenhdrum.dylib à côté du jeu)
+    int hd_rumble = 2;   // 0 off, 1 auto (manettes à moteurs HD seulement), 2 all (rumble_hd::Mode)
     int scanline_position = 0;
     // Brouillard volumétrique du moteur (volumetric_fog, 2026-11-15) : false coupe render.volumetric_fog_enabled et sa
     // variante portable (recomp_cvars, svc_fs.cpp). Son calcul (volumetric_fog_light.comp) prend 25 ms par image sur

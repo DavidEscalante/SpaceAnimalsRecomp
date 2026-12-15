@@ -48,6 +48,8 @@ even), and plays with a controller, a keyboard or a mouse. You build it yourself
   as lines.
 - **An app** in your Applications folder to start the game.
 - **A notice when a newer version** of the port is out.
+- **HD rumble, if you want it**, with [RenHDrum](https://github.com/trzz1214/RenHDrum): the game's vibration rebuilt for
+  the controller in your hands. It is an extra one-command build; see [HD rumble](#hd-rumble-macos-optional).
 - The original's **in-game menu** (F1), with volume working on macOS, a visual controls screen for the gamepad, the
   keyboard and the mouse, and gamepad shortcuts for changing settings while you fly.
 - **Mouse aiming** (upstream's is Windows only).
@@ -316,7 +318,30 @@ prepared in advance, and your own game adds to it as you play. For the rest, wit
 effects, 2D graphics and the first frames of a level are still compiled immediately. Set it to `false` to have everything
 appear on time, with the freezes. A `recomp.ini` created by an earlier build still says `false`: change it there.
 
-### Loading screen
+### HD rumble (macOS, optional)
+
+[RenHDrum](https://github.com/trzz1214/RenHDrum) rebuilds the game's vibrations for the controller in your hands: a
+DualSense gets them through its HD actuators (plus its speaker and triggers), a Switch Pro as HD rumble. It is a
+separate library you build once, with [Rust](https://rustup.rs) installed:
+
+```bash
+python3 recomp/renhdrum_mac.py
+```
+
+Then rebuild the game if it was built before this was added (`preparer.py --etapes lier,pipelines`). **F1 → Controls →
+Vibration → HD rumble** appears:
+
+- **All** (default): every controller the library supports, including two- and four-motor ones (Xbox, DualShock 4).
+  On those it drives the motors much lower than the port's own rumble (5 to 12% against 28 to 100% on a recording of
+  Corneria). If your pad barely moves, choose Auto.
+- **Auto**: DualSense, DualSense Edge, Switch Pro, Switch 2 Pro. Other controllers keep the port's own rumble.
+- **Off**: the port's own rumble everywhere.
+
+The **Rumble** slider sets the strength in every case. Without the library the row is hidden and nothing changes.
+
+**Tried on one real controller**, a two-motor pad, where it felt good. DualSense, Switch Pro and Xbox have only been
+checked with simulated controllers, fed with a recording of the game.
+
 
 While the shaders are prepared, an Arwing does a slow barrel roll, drawn live as white lines. When the game is built,
 its shape (no textures) is read from your copy and saved as `recomp/build/full/loading/arwing.mesh`; this repository
@@ -439,6 +464,7 @@ How the engine itself works is described in the original project's developer not
   [SDL](https://www.libsdl.org) (zlib), [glslang](https://github.com/KhronosGroup/glslang),
   [Capstone](https://www.capstone-engine.org), [Dear ImGui](https://github.com/ocornut/imgui) and
   [Python](https://www.python.org). The original project's full notices are in `recomp/licences/`.
+- HD rumble is [RenHDrum](https://github.com/trzz1214/RenHDrum) by trzz1214 (MIT or Apache 2.0).
 - The PsychoV35 curve is ported from [RenoDX](https://github.com/clshortfuse/renodx) by Carlos Lopez (MIT).
 
 ## License
